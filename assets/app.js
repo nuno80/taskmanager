@@ -72,53 +72,61 @@ function appendAuditLogsBatchInBackground(entries) {
 const TASK_TEMPLATES = [
   {
     id: 'tpl-appunto-casmd',
-    label: '📝 Appunto per Ca.SMD / SCa.SMD',
+    label: 'Appunto',
     tipo: 'Appunto',
     prio: 'Urgente',
     classif: 'Riservato / NATO Restricted',
     dest: 'Ca.SMD',
     daysDue: 3,
-    checklist: ['Bozza Sezione', 'Visto Capo Sezione (CS)', 'Visto CU/VCU', 'Firma CR', 'Consegna Prot./PCN']
+    checklist: []
   },
   {
     id: 'tpl-coord-interforze',
-    label: '🤝 Coordinazione Inter-Ufficio',
+    label: 'Coordinazione',
     tipo: 'Coordinazione',
     prio: 'Ordinario',
     classif: 'Uso Ufficiale / NATO Unclassified',
     dest: 'CR',
     daysDue: 5,
-    checklist: ['Analisi documento', 'Parere Sezione', 'Coordinamento Uffici', 'Approvazione CR', 'Invio risposta']
+    checklist: []
   },
   {
     id: 'tpl-briefing-nato-ue',
-    label: '🎤 Briefing / Talking Points',
+    label: 'Briefing',
     tipo: 'Briefing',
     prio: 'Urgente',
     classif: 'Riservato / NATO Restricted',
     dest: 'SCa.SMD',
     daysDue: 4,
-    checklist: ['Raccolta contributi', 'Stesura Talking Points', 'Verifica -7gg', 'Validazione CU', 'Consegna cartella']
+    checklist: ['Richiesta contributi', 'Ricezione contributi']
   },
   {
     id: 'tpl-flash-card',
-    label: '⚡ Flash Card / Punto Rapido',
+    label: 'Flash Card',
     tipo: 'Flash Card',
     prio: 'Critica / Flash',
     classif: 'Uso Ufficiale / NATO Unclassified',
     dest: 'CU/VCU',
     daysDue: 1,
-    checklist: ['Sintesi 1 pagina', 'Visto CS', 'Invio immediato']
+    checklist: ['Richiesta contributi', 'Ricezione contributi']
   },
   {
     id: 'tpl-dossier-periodico',
-    label: '📂 Dossier / Aggiornamento Periodico',
+    label: 'Dossier',
     tipo: 'Dossier',
     prio: 'Ordinario',
     classif: 'Riservato / NATO Restricted',
     dest: 'CR',
     daysDue: 10,
-    checklist: ['Aggiornamento schede', 'Verifica dati PCN', 'Revisione allegati', 'Approvazione finale']
+    checklist: [
+      'Richiesta obiettivi comunicativi',
+      'Ricezione obiettivi comunicativi',
+      'Richiesta contributi',
+      'Ricezione contributi',
+      'Creazione Flash Card',
+      'Dossier principale',
+      'Dossier di Supporto'
+    ]
   }
 ];
 
