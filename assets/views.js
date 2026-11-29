@@ -372,6 +372,8 @@ function updateTableSortIndicators() {
   });
 }
 
+let statsLogsSyncTried = false;
+
 function setView(v) {
   currentView = v;
   ['board', 'list', 'cal', 'stats'].forEach(function(k) {
@@ -380,6 +382,10 @@ function setView(v) {
     document.getElementById('rail-' + k).classList.toggle('active', k === v);
   });
   document.getElementById('kanban-group-switch').classList.toggle('hidden', v !== 'board');
+  if (v === 'stats' && typeof storageMode !== 'undefined' && storageMode === 'fs' && Array.isArray(logs) && logs.length === 0 && !statsLogsSyncTried && typeof syncAllFromStorage === 'function') {
+    statsLogsSyncTried = true;
+    syncAllFromStorage(true, true);
+  }
   render();
 }
 
@@ -1172,6 +1178,145 @@ function renderStats() {
 
   setHtml('stats-matrix-types', buildStatsMatrixHtml(subset, TIPI_ORDER, function(t) { return t.tipo || 'Altro'; }, 'tipo'));
   setHtml('stats-matrix-approvers', buildStatsMatrixHtml(subset, APPROVERS_LIST, function(t) { return normalizeApprover(t.dest); }, 'approver'));
+
+  const wfRes = computeWorkflowStageStats(subset, typeof logs !== 'undefined' ? logs : [], Date.now());
+  const wfMetaEl = document.getElementById('chart-workflow-meta');
+  if (wfMetaEl) {
+    wfMetaEl.textContent = wfRes.trackedCount > 0
+      ? ('Su ' + wfRes.trackedCount + ' pratiche tracciate su ' + total + ' (escluse importate/senza log stato)')
+      : 'Nessuna pratica con storico cambi stato nell\'Audit Log';
+  }
+  if (wfRes.trackedCount === 0) {
+    setHtml('chart-workflow-stages', '<div style="font-size:0.8rem; color:var(--muted); font-style:italic;">Nessuna transizione di stato registrata nell\'Audit Log per il filtro corrente (le pratiche importate da CSV/Excel o precedenti al log stati non hanno storico transizioni).</div>');
+  } else {
+    const stageDefs = [
+      { k: 'lavorazione', lbl: 'Lavorazione interna (In lavorazione)', c: '#2589f5' },
+      { k: 'coordinazione', lbl: 'Coordinazione (Coord. int. / area SCa / extra SCa)', c: '#0ea5e9' },
+      { k: 'approvazione', lbl: 'Catena approvativa (In approv.*)', c: '#8b5cf6' }
+    ];
+    const maxStageAvg = Math.max(0.1, ...stageDefs.map(function(d) {
+      const s = wfRes.stages[d.k];
+      return s.cnt > 0 ? (s.sum / s.cnt) : 0;
+    }));
+    setHtml('chart-workflow-stages', stageDefs.map(function(d) {
+      const s = wfRes.stages[d.k];
+      if (s.cnt === 0) return buildHbarRowHtml(d.lbl, '<span style="color:var(--muted);">— (n=0)</span>', 0, d.c);
+      const avg = s.sum / s.cnt;
+      const pct = Math.round((avg / maxStageAvg) * 100);
+      return buildHbarRowHtml(d.lbl, '<b>' + avg.toFixed(1).replace('.', ',') + ' gg</b> <small style="color:var(--muted);">(n=' + s.cnt + ')</small>', pct, d.c);
+    }).join(''));
+  }
+}
+
+function classifyWorkflowStage(statusStr) {
+  const s = String(statusStr || '').trim().toLowerCase();
+  if (!s || isClosedStatus(s)) return null;
+  if (s === 'in lavorazione') return 'lavorazione';
+  if (s.startsWith('coord.')) return 'coordinazione';
+  if (s.startsWith('in approv.')) return 'approvazione';
+  return null;
+}
+
+function computeWorkflowStageStats(subset, logEntries, nowMs) {
+  const stages = {
+    lavorazione: { sum: 0, cnt: 0 },
+    coordinazione: { sum: 0, cnt: 0 },
+    approvazione: { sum: 0, cnt: 0 }
+  };
+  if (!Array.isArray(subset) || subset.length === 0 || !Array.isArray(logEntries) || logEntries.length === 0) {
+    return { trackedCount: 0, stages: stages };
+  }
+
+  const byCode = new Map();
+  const eventsById = new Map();
+  subset.forEach(function(t) {
+    if (t.code) byCode.set(t.code, t);
+    eventsById.set(t.id, []);
+  });
+
+  logEntries.forEach(function(l) {
+    if (!l || !l.target || !l.ts) return;
+    const tsMs = new Date(l.ts).getTime();
+    if (isNaN(tsMs)) return;
+
+    const codeMatch = String(l.target).match(/^\[([^\]]+)\]/);
+    let taskObj = codeMatch ? byCode.get(codeMatch[1]) : null;
+    if (!taskObj) {
+      for (let i = 0; i < subset.length; i++) {
+        if (String(l.target).includes(subset[i].id)) { taskObj = subset[i]; break; }
+      }
+    }
+    if (!taskObj) return;
+
+    const det = String(l.details || '');
+    const transMatch = det.match(/Stato(?:\s*\(Batch\))?:\s*(.+?)\s*→\s*(.+?)(?:\s*\||$)/);
+    if (transMatch) {
+      eventsById.get(taskObj.id).push({ ts: tsMs, kind: 'trans', from: transMatch[1].trim(), to: transMatch[2].trim() });
+      return;
+    }
+    if (l.action === 'CREATO') {
+      const initMatch = det.match(/^Nuova pratica\s*—\s*(.+)$/);
+      if (initMatch) {
+        eventsById.get(taskObj.id).push({ ts: tsMs, kind: 'init', to: initMatch[1].trim() });
+      }
+    }
+  });
+
+  let trackedCount = 0;
+  subset.forEach(function(t) {
+    const evs = eventsById.get(t.id);
+    if (!evs || evs.length === 0) return;
+    evs.sort(function(a, b) { return a.ts - b.ts; });
+
+    const transList = evs.filter(function(e) { return e.kind === 'trans'; });
+    const initEv = evs.find(function(e) { return e.kind === 'init'; });
+    if (transList.length === 0 && !initEv) return;
+
+    const perStage = { lavorazione: 0, coordinazione: 0, approvazione: 0 };
+    let curState = '';
+    let prevTs = 0;
+    let idx = 0;
+
+    if (initEv) {
+      curState = initEv.to;
+      prevTs = initEv.ts;
+    } else {
+      const fallbackStart = t.createdAt ? new Date(t.createdAt).getTime() : (t.insDate ? new Date(t.insDate + 'T09:00:00').getTime() : NaN);
+      if (!isNaN(fallbackStart) && fallbackStart <= transList[0].ts) {
+        curState = transList[0].from;
+        prevTs = fallbackStart;
+      } else {
+        curState = transList[0].to;
+        prevTs = transList[0].ts;
+        idx = 1;
+      }
+    }
+
+    for (let i = idx; i < evs.length; i++) {
+      if (evs[i].kind !== 'trans' || evs[i].ts < prevTs) continue;
+      const stg = classifyWorkflowStage(curState);
+      if (stg) perStage[stg] += (evs[i].ts - prevTs) / 86400000;
+      prevTs = evs[i].ts;
+      curState = evs[i].to;
+    }
+
+    if (!isClosedStatus(t.status) && nowMs > prevTs) {
+      const openStg = classifyWorkflowStage(curState);
+      if (openStg) perStage[openStg] += (nowMs - prevTs) / 86400000;
+    }
+
+    let hasData = false;
+    ['lavorazione', 'coordinazione', 'approvazione'].forEach(function(k) {
+      if (perStage[k] > 0) {
+        stages[k].sum += perStage[k];
+        stages[k].cnt++;
+        hasData = true;
+      }
+    });
+    if (hasData) trackedCount++;
+  });
+
+  return { trackedCount: trackedCount, stages: stages };
 }
 
 function buildHbarRowHtml(labelHtml, rightHtml, pct, color) {
