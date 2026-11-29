@@ -1901,6 +1901,28 @@ function initApp() {
   document.getElementById('stats-to').addEventListener('change', renderStats);
   document.getElementById('stats-sec').addEventListener('change', renderStats);
   document.getElementById('stats-tipo').addEventListener('change', renderStats);
+  const statsViewEl = document.getElementById('view-stats');
+  if (statsViewEl) {
+    statsViewEl.addEventListener('click', function(e) {
+      const cell = e.target.closest('td[data-matrix-sec]');
+      if (!cell) return;
+      const secEl = document.getElementById('stats-sec');
+      const tipoEl = document.getElementById('stats-tipo');
+      const mSec = cell.getAttribute('data-matrix-sec') || '';
+      const hasTipo = cell.hasAttribute('data-matrix-tipo');
+      const mTipo = hasTipo ? (cell.getAttribute('data-matrix-tipo') || '') : null;
+      const sameSec = secEl.value === mSec;
+      const sameTipo = !hasTipo || (tipoEl && tipoEl.value === mTipo);
+      if (sameSec && sameTipo) {
+        secEl.value = '';
+        if (hasTipo && tipoEl) tipoEl.value = '';
+      } else {
+        secEl.value = mSec;
+        if (hasTipo && tipoEl) tipoEl.value = mTipo;
+      }
+      renderStats();
+    });
+  }
 
   document.getElementById('dups-list-container').addEventListener('click', function(e) {
     const btn = e.target.closest('[data-dup-action]'); if (!btn) return;

@@ -1061,11 +1061,78 @@ function renderStats() {
     return '<div class="hbar-item"><div class="hbar-top"><span><b>' + ap + '</b></span><span>' + cnt + '</span></div><div class="hbar-track"><div class="hbar-fill" style="width:' + pct + '%; background:#eab308;"></div></div></div>';
   }).join('');
 
-  document.getElementById('chart-types').innerHTML = ['Appunto', 'Coordinazione', 'Briefing', 'Schede', 'Flash Card', 'Dossier', 'Altro'].map(function(tp) {
+  document.getElementById('chart-types').innerHTML = TIPI_ORDER.map(function(tp) {
     const cnt = subset.filter(function(t) { return (t.tipo || 'Altro') === tp; }).length;
     const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
     return '<div class="hbar-item"><div class="hbar-top"><span><b>' + tp + '</b></span><span>' + cnt + ' (' + pct + '%)</span></div><div class="hbar-track"><div class="hbar-fill" style="width:' + pct + '%; background:#06b6d4;"></div></div></div>';
   }).join('');
+
+  const matrixTypesEl = document.getElementById('stats-matrix-types');
+  if (matrixTypesEl) {
+    matrixTypesEl.innerHTML = buildStatsMatrixHtml(subset, TIPI_ORDER, function(t) { return t.tipo || 'Altro'; }, 'tipo');
+  }
+  const matrixApproversEl = document.getElementById('stats-matrix-approvers');
+  if (matrixApproversEl) {
+    matrixApproversEl.innerHTML = buildStatsMatrixHtml(subset, APPROVERS_LIST, function(t) { return normalizeApprover(t.dest); }, 'approver');
+  }
+}
+
+function buildStatsMatrixHtml(items, cols, getColFn, kind) {
+  const counts = {};
+  const colTotals = {};
+  cols.forEach(function(c) { colTotals[c] = { tot: 0, done: 0, canc: 0 }; });
+  VALID_SECTIONS.forEach(function(s) {
+    counts[s] = { _rowTot: { tot: 0, done: 0, canc: 0 } };
+    cols.forEach(function(c) { counts[s][c] = { tot: 0, done: 0, canc: 0 }; });
+  });
+
+  items.forEach(function(t) {
+    if (!counts[t.sec]) return;
+    const rawKey = getColFn(t);
+    const cKey = counts[t.sec][rawKey] ? rawKey : (counts[t.sec].Altro ? 'Altro' : '');
+    const sLow = String(t.status || '').toLowerCase();
+    const isDone = sLow.startsWith('completat');
+    const isCanc = sLow.startsWith('annullat');
+    const add = function(b) { b.tot++; if (isDone) b.done++; else if (isCanc) b.canc++; };
+    add(counts[t.sec]._rowTot);
+    if (cKey) {
+      add(counts[t.sec][cKey]);
+      add(colTotals[cKey]);
+    }
+  });
+
+  const fmtCell = function(b, attrs) {
+    if (!b || b.tot === 0) return '<td class="matrix-muted"' + attrs + '>—</td>';
+    const act = b.tot - b.done - b.canc;
+    const tip = 'Totale: ' + b.tot + ' • Completate: ' + b.done + ' • Attive: ' + act + ' • Annullate: ' + b.canc;
+    return '<td class="has-val" title="' + escapeHtml(tip) + '"' + attrs + '><b>' + b.tot + '</b><small class="matrix-done">(' + b.done + '✓)</small></td>';
+  };
+
+  let grand = { tot: 0, done: 0, canc: 0 };
+  VALID_SECTIONS.forEach(function(s) {
+    grand.tot += counts[s]._rowTot.tot;
+    grand.done += counts[s]._rowTot.done;
+    grand.canc += counts[s]._rowTot.canc;
+  });
+
+  const head = '<thead><tr><th>Sezione</th>' + cols.map(function(c) { return '<th>' + escapeHtml(c) + '</th>'; }).join('') + '<th>Totale</th></tr></thead>';
+  const body = '<tbody>' + VALID_SECTIONS.map(function(s) {
+    const dot = '<span class="legend-dot" style="background:' + (SEC_COLORS[s] || '#64748b') + '"></span>';
+    const cells = cols.map(function(c) {
+      const attrs = kind === 'tipo'
+        ? (' data-matrix-sec="' + escapeHtml(s) + '" data-matrix-tipo="' + escapeHtml(c) + '"')
+        : (' data-matrix-sec="' + escapeHtml(s) + '"');
+      return fmtCell(counts[s][c], attrs);
+    }).join('');
+    const rowAttrs = kind === 'tipo' ? (' data-matrix-sec="' + escapeHtml(s) + '" data-matrix-tipo=""') : (' data-matrix-sec="' + escapeHtml(s) + '"');
+    return '<tr><td>' + dot + escapeHtml(s) + '</td>' + cells + fmtCell(counts[s]._rowTot, rowAttrs) + '</tr>';
+  }).join('') +
+  '<tr class="matrix-total-row"><td>Ufficio OI (Totale)</td>' + cols.map(function(c) {
+    const attrs = kind === 'tipo' ? (' data-matrix-sec="" data-matrix-tipo="' + escapeHtml(c) + '"') : '';
+    return fmtCell(colTotals[c], attrs);
+  }).join('') + fmtCell(grand, kind === 'tipo' ? ' data-matrix-sec="" data-matrix-tipo=""' : '') + '</tr></tbody>';
+
+  return '<table class="stats-matrix">' + head + body + '</table>';
 }
 
 /* -------------------------------------------------------------------------
