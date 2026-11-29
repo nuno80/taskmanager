@@ -1892,6 +1892,7 @@ function initApp() {
   document.getElementById('btn-print-stats').addEventListener('click', function() { window.print(); });
   document.getElementById('stats-year').addEventListener('change', renderStats);
   document.getElementById('stats-sec').addEventListener('change', renderStats);
+  document.getElementById('stats-tipo').addEventListener('change', renderStats);
 
   document.getElementById('dups-list-container').addEventListener('click', function(e) {
     const btn = e.target.closest('[data-dup-action]'); if (!btn) return;

@@ -809,9 +809,11 @@ function renderCalendar(list) {
 function renderStats() {
   const selYear = document.getElementById('stats-year').value;
   const selSec  = document.getElementById('stats-sec').value;
+  const selTipo = document.getElementById('stats-tipo') ? document.getElementById('stats-tipo').value : '';
   const subset = tasks.filter(function(t) {
     if (selYear && !matchesYearFilter(t, selYear)) return false;
     if (selSec && t.sec !== selSec) return false;
+    if (selTipo && (t.tipo || 'Altro') !== selTipo) return false;
     return true;
   });
 
@@ -825,7 +827,7 @@ function renderStats() {
   subset.forEach(function(t) { const c = evaluateTask(t).code; if (c === 'EXP' || c === '24H' || c === '48H') critCount++; });
 
   document.getElementById('stats-kpis').innerHTML =
-    '<div class="kpi-card"><div class="kpi-label">Totale Pratiche</div><div class="kpi-val">' + total + '</div><div class="kpi-sub">' + (selYear ? 'Anno ' + escapeHtml(selYear) : 'Tutti gli anni') + (selSec ? ' • ' + escapeHtml(selSec) : ' • Ufficio OI') + '</div></div>' +
+    '<div class="kpi-card"><div class="kpi-label">Totale Pratiche</div><div class="kpi-val">' + total + '</div><div class="kpi-sub">' + (selYear ? 'Anno ' + escapeHtml(selYear) : 'Tutti gli anni') + (selSec ? ' • ' + escapeHtml(selSec) : ' • Ufficio OI') + (selTipo ? ' • ' + escapeHtml(selTipo) : '') + '</div></div>' +
     '<div class="kpi-card" style="border-top-color:#22c55e;"><div class="kpi-label">Tasso Completamento</div><div class="kpi-val" style="color:#16a34a;">' + compPct + '%</div><div class="kpi-sub">' + done + ' completate su ' + validBase + ' valide (' + canc + ' ann.)</div></div>' +
     '<div class="kpi-card" style="border-top-color:#2589f5;"><div class="kpi-label">Attive / In Corso</div><div class="kpi-val" style="color:#2589f5;">' + active + '</div><div class="kpi-sub">Pratiche aperte da gestire</div></div>' +
     '<div class="kpi-card" style="border-top-color:#ef4444;"><div class="kpi-label">Critiche / ≤ 48h</div><div class="kpi-val" style="color:#ef4444;">' + critCount + '</div><div class="kpi-sub">Scadute o in consegna entro 48h</div></div>';
