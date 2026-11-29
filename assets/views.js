@@ -4,6 +4,7 @@
    ========================================================= */
 
 const APPROVERS_LIST = ['CS', 'CU/VCU', 'VCR', 'CR', 'SCa.SMD', 'Ca.SMD', 'UG', 'Altro'];
+const STATS_SECTIONS = ['Ufficio', 'NATO', 'UE', 'ONU', 'FOI'];
 const TIME_SLOTS = [
   '07:30', '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30',
   '12:00', '12:30', '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00',
@@ -947,11 +948,32 @@ function renderStats() {
   const evByTipo = {}, evByDest = {};
   const pcnWaitBySec = {};
   const punctBySec = {};
-  VALID_SECTIONS.forEach(function(s) {
+  STATS_SECTIONS.forEach(function(s) {
     pcnWaitBySec[s] = { cnt: 0, sum: 0, maxDays: -1, oldestCode: '' };
     punctBySec[s] = { base: 0, onTime: 0, exp: 0 };
   });
   const today0Ms = new Date(toISODateLocal(new Date()) + 'T00:00:00').getTime();
+
+  const recordPcnWait = function(bucket, wDays, code) {
+    if (!bucket) return;
+    bucket.cnt++;
+    if (wDays !== null) {
+      bucket.sum += wDays;
+      if (wDays > bucket.maxDays) {
+        bucket.maxDays = wDays;
+        bucket.oldestCode = code || '';
+      }
+    }
+  };
+  const recordPunct = function(bucket, isDoneWithDate, onTime, isOpenExp) {
+    if (!bucket) return;
+    if (isDoneWithDate) {
+      bucket.base++;
+      if (onTime) bucket.onTime++;
+    } else if (isOpenExp) {
+      bucket.exp++;
+    }
+  };
 
   subset.forEach(function(t) {
     const isDone = String(t.status || '').toLowerCase().startsWith('completat');
@@ -989,35 +1011,27 @@ function renderStats() {
     } else if (t.pcnOut && !t.pcnIn && !isClosed) {
       pcnWaitingCount++;
       const dOut = new Date(t.pcnOut + 'T00:00:00').getTime();
+      let wDays = null;
       if (!isNaN(dOut) && today0Ms >= dOut) {
-        const wDays = Math.round((today0Ms - dOut) / 86400000);
+        wDays = Math.round((today0Ms - dOut) / 86400000);
         pcnWaitSum += wDays;
         if (!pcnOldest || wDays > pcnOldest.days) pcnOldest = { code: t.code || t.sec, days: wDays };
-        if (pcnWaitBySec[t.sec]) {
-          pcnWaitBySec[t.sec].cnt++;
-          pcnWaitBySec[t.sec].sum += wDays;
-          if (wDays > pcnWaitBySec[t.sec].maxDays) {
-            pcnWaitBySec[t.sec].maxDays = wDays;
-            pcnWaitBySec[t.sec].oldestCode = t.code || '';
-          }
-        }
-      } else if (pcnWaitBySec[t.sec]) {
-        pcnWaitBySec[t.sec].cnt++;
       }
+      recordPcnWait(pcnWaitBySec[t.sec], wDays, t.code);
+      if (t.sec !== 'Ufficio') recordPcnWait(pcnWaitBySec.Ufficio, wDays, t.code);
     }
 
-    // 3. Tasso di Puntualità (%) globale & per sezione + scadute aperte
+    // 3. Tasso di Puntualità (%) globale & per sezione (confluendo in Ufficio) + scadute aperte
     if (isDone && t.date) {
       punctBase++;
       const closeDateISO = (t.completedAt ? t.completedAt.slice(0, 10) : '') || (t.updatedAt ? t.updatedAt.slice(0, 10) : '');
       const onTime = Boolean(closeDateISO && closeDateISO <= t.date);
       if (onTime) onTimeCount++;
-      if (punctBySec[t.sec]) {
-        punctBySec[t.sec].base++;
-        if (onTime) punctBySec[t.sec].onTime++;
-      }
-    } else if (!isClosed && punctBySec[t.sec] && evaluateTask(t).code === 'EXP') {
-      punctBySec[t.sec].exp++;
+      recordPunct(punctBySec[t.sec], true, onTime, false);
+      if (t.sec !== 'Ufficio') recordPunct(punctBySec.Ufficio, true, onTime, false);
+    } else if (!isClosed && evaluateTask(t).code === 'EXP') {
+      recordPunct(punctBySec[t.sec], false, false, true);
+      if (t.sec !== 'Ufficio') recordPunct(punctBySec.Ufficio, false, false, true);
     }
   });
 
@@ -1065,11 +1079,11 @@ function renderStats() {
       '<div class="month-lbl">' + lbl + '</div></div>';
   }).join('');
 
-  const secCounts = { NATO: 0, UE: 0, ONU: 0, FOI: 0, Ufficio: 0 };
+  const secCounts = { Ufficio: 0, NATO: 0, UE: 0, ONU: 0, FOI: 0 };
   subset.forEach(function(t) { if (secCounts[t.sec] !== undefined) secCounts[t.sec]++; });
   const r = 56, circ = 2 * Math.PI * r;
   let offset = 0, circlesSvg = '';
-  VALID_SECTIONS.forEach(function(s) {
+  STATS_SECTIONS.forEach(function(s) {
     const dash = (total > 0 ? secCounts[s] / total : 0) * circ;
     if (dash > 0) {
       circlesSvg += '<circle cx="75" cy="75" r="' + r + '" fill="none" stroke="' + SEC_COLORS[s] + '" stroke-width="20" stroke-dasharray="' + dash.toFixed(2) + ' ' + circ.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 75 75)"/>';
@@ -1079,9 +1093,13 @@ function renderStats() {
   document.getElementById('chart-sections').innerHTML =
     '<svg width="150" height="150" viewBox="0 0 150 150"><circle cx="75" cy="75" r="' + r + '" fill="none" stroke="var(--bar-track)" stroke-width="20"/>' + circlesSvg +
     '<text x="75" y="72" text-anchor="middle" fill="var(--text)" font-size="22" font-weight="800">' + total + '</text><text x="75" y="89" text-anchor="middle" fill="var(--muted)" font-size="10" font-weight="600">PRATICHE</text></svg>' +
-    '<div class="donut-legend">' + VALID_SECTIONS.map(function(s) {
-      const p = total > 0 ? Math.round((secCounts[s] / total) * 100) : 0;
-      return '<div class="legend-row"><span><span class="legend-dot" style="background:' + SEC_COLORS[s] + '"></span><b>' + s + '</b></span><span><b>' + secCounts[s] + '</b> <small style="color:var(--muted);">(' + p + '%)</small></span></div>';
+    '<div class="donut-legend">' + STATS_SECTIONS.map(function(s) {
+      const cnt = s === 'Ufficio' ? total : secCounts[s];
+      const p = total > 0 ? Math.round((cnt / total) * 100) : 0;
+      const extra = (s === 'Ufficio' && secCounts.Ufficio > 0)
+        ? ' <small style="color:var(--muted);">(' + secCounts.Ufficio + ' trasv.)</small>'
+        : '';
+      return '<div class="legend-row"><span><span class="legend-dot" style="background:' + SEC_COLORS[s] + '"></span><b>' + s + '</b>' + extra + '</span><span><b>' + cnt + '</b> <small style="color:var(--muted);">(' + p + '%)</small></span></div>';
     }).join('') + '</div>';
 
   const stList = [
@@ -1154,7 +1172,7 @@ function renderStats() {
     return buildHbarRowHtml(d.lbl, '<b>' + cnt + '</b> (' + pct + '%)', pct, d.c);
   }).join(''));
 
-  setHtml('chart-punct-sec', VALID_SECTIONS.map(function(s) {
+  setHtml('chart-punct-sec', STATS_SECTIONS.map(function(s) {
     const st = punctBySec[s];
     const pct = st.base > 0 ? Math.round((st.onTime / st.base) * 100) : 0;
     const rightTxt = (st.base > 0 ? ('<b>' + pct + '%</b> (' + st.onTime + '/' + st.base + ')') : '—') +
@@ -1165,7 +1183,7 @@ function renderStats() {
   if (pcnWaitingCount === 0) {
     setHtml('chart-pcn-open', '<div style="font-size:0.8rem; color:var(--muted); font-style:italic;">Nessuna pratica attualmente in attesa PCN</div>');
   } else {
-    setHtml('chart-pcn-open', VALID_SECTIONS.map(function(s) {
+    setHtml('chart-pcn-open', STATS_SECTIONS.map(function(s) {
       const ps = pcnWaitBySec[s];
       const pct = Math.round((ps.cnt / pcnWaitingCount) * 100);
       const avg = ps.cnt > 0 ? (ps.sum / ps.cnt).toFixed(1).replace('.', ',') + ' gg' : '';
@@ -1378,7 +1396,12 @@ function buildStatsMatrixHtml(items, cols, getColFn, kind) {
   });
 
   const head = '<thead><tr><th>Sezione</th>' + cols.map(function(c) { return '<th>' + escapeHtml(c) + '</th>'; }).join('') + '<th>Totale</th></tr></thead>';
-  const body = '<tbody>' + VALID_SECTIONS.map(function(s) {
+  const ufficioRow = '<tr class="matrix-total-row"><td><span class="legend-dot" style="background:' + (SEC_COLORS.Ufficio || '#eab308') + '"></span>Ufficio (Totale)</td>' + cols.map(function(c) {
+    const attrs = kind === 'tipo' ? (' data-matrix-sec="" data-matrix-tipo="' + escapeHtml(c) + '"') : '';
+    return fmtCell(colTotals[c], attrs);
+  }).join('') + fmtCell(grand, kind === 'tipo' ? ' data-matrix-sec="" data-matrix-tipo=""' : '') + '</tr>';
+
+  const renderSecRow = function(s, labelHtml) {
     const dot = '<span class="legend-dot" style="background:' + (SEC_COLORS[s] || '#64748b') + '"></span>';
     const cells = cols.map(function(c) {
       const attrs = kind === 'tipo'
@@ -1387,14 +1410,17 @@ function buildStatsMatrixHtml(items, cols, getColFn, kind) {
       return fmtCell(counts[s][c], attrs);
     }).join('');
     const rowAttrs = kind === 'tipo' ? (' data-matrix-sec="' + escapeHtml(s) + '" data-matrix-tipo=""') : (' data-matrix-sec="' + escapeHtml(s) + '"');
-    return '<tr><td>' + dot + escapeHtml(s) + '</td>' + cells + fmtCell(counts[s]._rowTot, rowAttrs) + '</tr>';
-  }).join('') +
-  '<tr class="matrix-total-row"><td>Ufficio OI (Totale)</td>' + cols.map(function(c) {
-    const attrs = kind === 'tipo' ? (' data-matrix-sec="" data-matrix-tipo="' + escapeHtml(c) + '"') : '';
-    return fmtCell(colTotals[c], attrs);
-  }).join('') + fmtCell(grand, kind === 'tipo' ? ' data-matrix-sec="" data-matrix-tipo=""' : '') + '</tr></tbody>';
+    return '<tr><td>' + dot + labelHtml + '</td>' + cells + fmtCell(counts[s]._rowTot, rowAttrs) + '</tr>';
+  };
 
-  return '<table class="stats-matrix">' + head + body + '</table>';
+  const trasvRow = (counts.Ufficio && counts.Ufficio._rowTot.tot > 0)
+    ? renderSecRow('Ufficio', '<span style="color:var(--muted); font-weight:600;">↳ Trasversali Ufficio</span>')
+    : '';
+  const secRows = ['NATO', 'UE', 'ONU', 'FOI'].map(function(s) {
+    return renderSecRow(s, escapeHtml(s));
+  }).join('');
+
+  return '<table class="stats-matrix">' + head + '<tbody>' + ufficioRow + trasvRow + secRows + '</tbody></table>';
 }
 
 /* -------------------------------------------------------------------------

@@ -825,7 +825,7 @@ tr:hover { background: var(--table-hover); }
 .stats-matrix td.has-val:hover { background: var(--surface-sub); }
 .stats-matrix td.matrix-muted { color: var(--muted); }
 .stats-matrix td small.matrix-done { color: #16a34a; font-weight: 600; font-size: 0.71rem; margin-left: 3px; }
-.stats-matrix tr.matrix-total-row td { font-weight: 700; border-top: 2px solid var(--border-strong); border-bottom: none; background: var(--surface-sub); }
+.stats-matrix tr.matrix-total-row td { font-weight: 700; border-bottom: 2px solid var(--border-strong); background: var(--surface-sub); }
 
 /* Box Duplicati & Modali */
 .dup-warning-box { background: var(--warn-box-bg); border: 1px solid var(--warn-box-border); color: var(--warn-box-text); border-radius: 8px; padding: 9px 12px; font-size: 0.79rem; display: flex; flex-direction: column; gap: 5px; }
