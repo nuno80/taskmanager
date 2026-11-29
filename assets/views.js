@@ -1415,11 +1415,9 @@ function buildBriefingHtml(secFilter, includeDone7d) {
 
   // Gruppo 1: Scadute e Critiche (≤ 48h)
   const gCrit = [];
-  // Gruppo 2: In Verifica Intermedia (-7gg)
-  const gMid = [];
-  // Gruppo 3: Attive / In Lavorazione
+  // Gruppo 2: Attive / In Lavorazione (include eventuali pratiche in verifica intermedia -7gg)
   const gActive = [];
-  // Gruppo 4: Concluse ultimi 7 giorni
+  // Gruppo 3: Concluse ultimi 7 giorni
   const gDone7 = [];
 
   const sevenDaysAgo = now.getTime() - (7 * 86400000);
@@ -1442,8 +1440,6 @@ function buildBriefingHtml(secFilter, includeDone7d) {
     const evalRes = evaluateTask(t);
     if (['EXP', '24H', '48H'].includes(evalRes.code)) {
       gCrit.push(t);
-    } else if (evalRes.code === 'MID') {
-      gMid.push(t);
     } else {
       gActive.push(t);
     }
@@ -1451,7 +1447,6 @@ function buildBriefingHtml(secFilter, includeDone7d) {
 
   const briefSort = briefingSortFn();
   gCrit.sort(briefSort);
-  gMid.sort(briefSort);
   gActive.sort(briefSort);
   gDone7.sort(briefSort);
 
@@ -1461,13 +1456,13 @@ function buildBriefingHtml(secFilter, includeDone7d) {
     }
     let html = '<table style="width:100%; border-collapse:collapse; margin-bottom:18px; table-layout:fixed; font-family:Calibri,Segoe UI,Arial,sans-serif; font-size:9.5pt;">' +
       '<thead><tr style="background:#0f1b38; color:#ffffff; text-align:left;">' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:9%;">Tipologia</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:6%;">Sez.</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px;">Oggetto</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:20%;">Note Operative</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:9%;">Tipologia</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:8%;">Approv.</th>' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:15%;">Scadenza</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:18%;">Stato / Note PCN</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:15%;">Scadenza</th>' +
       '</tr></thead><tbody>';
 
     items.forEach(function(t, idx) {
@@ -1484,13 +1479,13 @@ function buildBriefingHtml(secFilter, includeDone7d) {
       const atoStr = t.ato ? (' <small style="color:#64748b;">(ATO: ' + escapeHtml(t.ato) + ')</small>') : '';
 
       html += '<tr style="background:' + rowBg + ';">' +
-        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.tipo || 'Altro') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px;"><strong style="color:' + secColor + ';">' + escapeHtml(t.sec || '-') + '</strong></td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#1e293b;"><b>' + escapeHtml(t.title || '-') + '</b>' + atoStr + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155; font-size:8.5pt;">' + (t.notes ? escapeHtml(t.notes).replace(/\r?\n/g, '<br>') : '<span style="color:#94a3b8;">-</span>') + '</td>' +
+        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.tipo || 'Altro') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(normalizeApprover(t.dest)) + '</td>' +
-        '<td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:600;">' + dueStr + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.status || 'In lavorazione') + pcnBadge + '</td>' +
+        '<td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:600;">' + dueStr + '</td>' +
         '</tr>';
     });
     html += '</tbody></table>';
@@ -1515,10 +1510,6 @@ function buildBriefingHtml(secFilter, includeDone7d) {
     '<div style="font-size:8pt; text-transform:uppercase; font-weight:700; color:#991b1b;">Scadute &le; 48h</div>' +
     '<div style="font-size:16pt; font-weight:800; color:#b91c1c;">' + gCrit.length + '</div>' +
     '</div>' +
-    '<div style="flex:1; min-width:140px; background:#faf5ff; border:1px solid #e9d5ff; border-left:4px solid #a855f7; padding:8px 10px; border-radius:6px;">' +
-    '<div style="font-size:8pt; text-transform:uppercase; font-weight:700; color:#6b21a8;">Verifica -7gg</div>' +
-    '<div style="font-size:16pt; font-weight:800; color:#7e22ce;">' + gMid.length + '</div>' +
-    '</div>' +
     '<div style="flex:1; min-width:140px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #3b82f6; padding:8px 10px; border-radius:6px;">' +
     '<div style="font-size:8pt; text-transform:uppercase; font-weight:700; color:#1e40af;">In Lavorazione</div>' +
     '<div style="font-size:16pt; font-weight:800; color:#1d4ed8;">' + gActive.length + '</div>' +
@@ -1537,18 +1528,13 @@ function buildBriefingHtml(secFilter, includeDone7d) {
     '</div>';
 
   // Sezione 2
-  out += '<div style="margin-bottom:8px;"><h3 style="margin:0 0 6px 0; font-size:11pt; color:#6b21a8; display:flex; align-items:center; gap:6px;">🟣 2. Pratiche in Verifica Intermedia (-7gg) (' + gMid.length + ')</h3>' +
-    renderGroupTable(gMid, 'Nessuna pratica in finestra di verifica intermedia.') +
-    '</div>';
-
-  // Sezione 3
-  out += '<div style="margin-bottom:8px;"><h3 style="margin:0 0 6px 0; font-size:11pt; color:#1e40af; display:flex; align-items:center; gap:6px;">🔵 3. Pratiche Attive / In Lavorazione (' + gActive.length + ')</h3>' +
+  out += '<div style="margin-bottom:8px;"><h3 style="margin:0 0 6px 0; font-size:11pt; color:#1e40af; display:flex; align-items:center; gap:6px;">🔵 2. Pratiche Attive / In Lavorazione (' + gActive.length + ')</h3>' +
     renderGroupTable(gActive, 'Nessuna pratica in lavorazione.') +
     '</div>';
 
-  // Sezione 4 (opzionale)
+  // Sezione 3 (opzionale)
   if (includeDone7d) {
-    out += '<div style="margin-bottom:8px;"><h3 style="margin:0 0 6px 0; font-size:11pt; color:#166534; display:flex; align-items:center; gap:6px;">🟢 4. Pratiche Concluse negli ultimi 7 giorni (' + gDone7.length + ')</h3>' +
+    out += '<div style="margin-bottom:8px;"><h3 style="margin:0 0 6px 0; font-size:11pt; color:#166534; display:flex; align-items:center; gap:6px;">🟢 3. Pratiche Concluse negli ultimi 7 giorni (' + gDone7.length + ')</h3>' +
       renderGroupTable(gDone7, 'Nessuna pratica conclusa negli ultimi 7 giorni.') +
       '</div>';
   }
