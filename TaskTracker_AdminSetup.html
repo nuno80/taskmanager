@@ -446,6 +446,45 @@
             </div>
           </div>
         </div>
+        <div class="chart-panel">
+          <div class="chart-title"><span>Tempi Medi di Evasione</span><small>Pratiche completate con date (gg)</small></div>
+          <div class="split-2">
+            <div>
+              <div style="font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase;">Per Tipologia</div>
+              <div class="hbar-list" id="chart-evasion-tipo"></div>
+            </div>
+            <div>
+              <div style="font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase;">Per Approvatore</div>
+              <div class="hbar-list" id="chart-evasion-dest"></div>
+            </div>
+          </div>
+        </div>
+        <div class="chart-panel">
+          <div class="chart-title"><span>Priorit&agrave; &amp; Classifica</span><small>Distribuzione operativa</small></div>
+          <div class="split-2">
+            <div>
+              <div style="font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase;">Priorit&agrave;</div>
+              <div class="hbar-list" id="chart-prio"></div>
+            </div>
+            <div>
+              <div style="font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase;">Classifica</div>
+              <div class="hbar-list" id="chart-classif"></div>
+            </div>
+          </div>
+        </div>
+        <div class="chart-panel chart-panel-full">
+          <div class="chart-title"><span>Puntualit&agrave; &amp; Giacenza PCN per Sezione</span><small>Rispetto scadenze e pratiche attualmente in attesa PCN</small></div>
+          <div class="split-2">
+            <div>
+              <div style="font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase;">Puntualit&agrave; Chiuse &amp; Scadute Aperte</div>
+              <div class="hbar-list" id="chart-punct-sec"></div>
+            </div>
+            <div>
+              <div style="font-size:0.74rem; font-weight:700; color:var(--muted); margin-bottom:8px; text-transform:uppercase;">Attualmente in Attesa PCN</div>
+              <div class="hbar-list" id="chart-pcn-open"></div>
+            </div>
+          </div>
+        </div>
         <div class="chart-panel chart-panel-full">
           <div class="chart-title"><span>Matrice Sezione &times; Tipologia</span><small>Totale (completate ✓) &bull; Click su una cella per filtrare</small></div>
           <div class="stats-matrix-wrap" id="stats-matrix-types"></div>

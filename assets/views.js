@@ -935,11 +935,21 @@ function renderStats() {
 
   // KPI Operativi Pacchetto 3: Tempi Medi & Puntualità
   let evasionSum = 0, evasionCount = 0;
-  let pcnSum = 0, pcnDoneCount = 0, pcnWaitingCount = 0;
+  let pcnSum = 0, pcnDoneCount = 0, pcnWaitingCount = 0, pcnWaitSum = 0;
+  let pcnOldest = null;
   let punctBase = 0, onTimeCount = 0;
+  const evByTipo = {}, evByDest = {};
+  const pcnWaitBySec = {};
+  const punctBySec = {};
+  VALID_SECTIONS.forEach(function(s) {
+    pcnWaitBySec[s] = { cnt: 0, sum: 0, maxDays: -1, oldestCode: '' };
+    punctBySec[s] = { base: 0, onTime: 0, exp: 0 };
+  });
+  const today0Ms = new Date(toISODateLocal(new Date()) + 'T00:00:00').getTime();
 
   subset.forEach(function(t) {
     const isDone = String(t.status || '').toLowerCase().startsWith('completat');
+    const isClosed = isClosedStatus(t.status);
 
     // 1. Tempo Medio Evasione (giorni)
     if (isDone) {
@@ -949,13 +959,20 @@ function renderStats() {
         const dStart = new Date(sStr + 'T00:00:00').getTime();
         const dEnd = new Date(eStr + 'T00:00:00').getTime();
         if (!isNaN(dStart) && !isNaN(dEnd) && dEnd >= dStart) {
-          evasionSum += (dEnd - dStart) / 86400000;
+          const days = (dEnd - dStart) / 86400000;
+          evasionSum += days;
           evasionCount++;
+          const tpKey = t.tipo || 'Altro';
+          const apKey = normalizeApprover(t.dest);
+          if (!evByTipo[tpKey]) evByTipo[tpKey] = { sum: 0, cnt: 0 };
+          evByTipo[tpKey].sum += days; evByTipo[tpKey].cnt++;
+          if (!evByDest[apKey]) evByDest[apKey] = { sum: 0, cnt: 0 };
+          evByDest[apKey].sum += days; evByDest[apKey].cnt++;
         }
       }
     }
 
-    // 2. Giacenza Media Prot./PCN (giorni)
+    // 2. Giacenza Media Prot./PCN (giorni) + Attesa attuale
     if (t.pcnOut && t.pcnIn) {
       const dOut = new Date(t.pcnOut + 'T00:00:00').getTime();
       const dIn = new Date(t.pcnIn + 'T00:00:00').getTime();
@@ -963,17 +980,38 @@ function renderStats() {
         pcnSum += (dIn - dOut) / 86400000;
         pcnDoneCount++;
       }
-    } else if (t.pcnOut && !t.pcnIn && !isClosedStatus(t.status)) {
+    } else if (t.pcnOut && !t.pcnIn && !isClosed) {
       pcnWaitingCount++;
+      const dOut = new Date(t.pcnOut + 'T00:00:00').getTime();
+      if (!isNaN(dOut) && today0Ms >= dOut) {
+        const wDays = Math.round((today0Ms - dOut) / 86400000);
+        pcnWaitSum += wDays;
+        if (!pcnOldest || wDays > pcnOldest.days) pcnOldest = { code: t.code || t.sec, days: wDays };
+        if (pcnWaitBySec[t.sec]) {
+          pcnWaitBySec[t.sec].cnt++;
+          pcnWaitBySec[t.sec].sum += wDays;
+          if (wDays > pcnWaitBySec[t.sec].maxDays) {
+            pcnWaitBySec[t.sec].maxDays = wDays;
+            pcnWaitBySec[t.sec].oldestCode = t.code || '';
+          }
+        }
+      } else if (pcnWaitBySec[t.sec]) {
+        pcnWaitBySec[t.sec].cnt++;
+      }
     }
 
-    // 3. Tasso di Puntualità (%)
+    // 3. Tasso di Puntualità (%) globale & per sezione + scadute aperte
     if (isDone && t.date) {
       punctBase++;
       const closeDateISO = (t.completedAt ? t.completedAt.slice(0, 10) : '') || (t.updatedAt ? t.updatedAt.slice(0, 10) : '');
-      if (closeDateISO && closeDateISO <= t.date) {
-        onTimeCount++;
+      const onTime = Boolean(closeDateISO && closeDateISO <= t.date);
+      if (onTime) onTimeCount++;
+      if (punctBySec[t.sec]) {
+        punctBySec[t.sec].base++;
+        if (onTime) punctBySec[t.sec].onTime++;
       }
+    } else if (!isClosed && punctBySec[t.sec] && evaluateTask(t).code === 'EXP') {
+      punctBySec[t.sec].exp++;
     }
   });
 
@@ -981,7 +1019,14 @@ function renderStats() {
   const evasionSub = evasionCount > 0 ? (evasionCount + ' pratiche completate analizzate') : 'Nessuna completata con date';
 
   const pcnVal = pcnDoneCount > 0 ? (pcnSum / pcnDoneCount).toFixed(1).replace('.', ',') + ' gg' : '—';
-  const pcnSub = (pcnDoneCount > 0 || pcnWaitingCount > 0) ? (pcnDoneCount + ' rientrate • ' + pcnWaitingCount + ' in attesa PCN') : 'Nessuna pratica con PCN';
+  let pcnSub = 'Nessuna pratica con PCN';
+  if (pcnDoneCount > 0 || pcnWaitingCount > 0) {
+    pcnSub = pcnDoneCount + ' rientrate • ' + pcnWaitingCount + ' in attesa PCN';
+    if (pcnWaitingCount > 0) {
+      const waitAvg = (pcnWaitSum / pcnWaitingCount).toFixed(1).replace('.', ',');
+      pcnSub += ' (media att.: ' + waitAvg + ' gg' + (pcnOldest ? (', max ' + escapeHtml(pcnOldest.code) + ' ' + pcnOldest.days + 'gg') : '') + ')';
+    }
+  }
 
   const punctVal = punctBase > 0 ? Math.round((onTimeCount / punctBase) * 100) + '%' : '—';
   const punctSub = punctBase > 0 ? (onTimeCount + ' su ' + punctBase + ' entro scadenza') : 'Nessuna completata con scadenza';
@@ -1067,14 +1112,86 @@ function renderStats() {
     return '<div class="hbar-item"><div class="hbar-top"><span><b>' + tp + '</b></span><span>' + cnt + ' (' + pct + '%)</span></div><div class="hbar-track"><div class="hbar-fill" style="width:' + pct + '%; background:#06b6d4;"></div></div></div>';
   }).join('');
 
-  const matrixTypesEl = document.getElementById('stats-matrix-types');
-  if (matrixTypesEl) {
-    matrixTypesEl.innerHTML = buildStatsMatrixHtml(subset, TIPI_ORDER, function(t) { return t.tipo || 'Altro'; }, 'tipo');
+  const setHtml = function(id, html) { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+
+  setHtml('chart-evasion-tipo', buildAvgBarsHtml(evByTipo, '#0ea5e9'));
+  setHtml('chart-evasion-dest', buildAvgBarsHtml(evByDest, '#6366f1'));
+
+  const prioNorm = function(p) {
+    if (p === 'Alta') return 'Urgente';
+    if (p === 'Media' || !p) return 'Ordinario';
+    return p;
+  };
+  const prioDefs = [
+    { k: 'Critica / Flash', c: '#ef4444' },
+    { k: 'Urgente', c: '#f59e0b' },
+    { k: 'Ordinario', c: '#2589f5' },
+    { k: 'Bassa', c: '#94a3b8', optional: true }
+  ];
+  setHtml('chart-prio', prioDefs.map(function(d) {
+    const cnt = subset.filter(function(t) { return prioNorm(t.prio) === d.k; }).length;
+    if (d.optional && cnt === 0) return '';
+    const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
+    return buildHbarRowHtml(d.k, '<b>' + cnt + '</b> (' + pct + '%)', pct, d.c);
+  }).join(''));
+
+  const classDefs = [
+    { k: 'Non Classificato', lbl: 'Non Classificato', c: '#64748b' },
+    { k: 'Uso Ufficiale / NATO Unclassified', lbl: 'Uso Ufficiale', c: '#0ea5e9' },
+    { k: 'Riservato / NATO Restricted', lbl: 'Riservato', c: '#f59e0b' },
+    { k: 'Riservatissimo / NATO Confidential', lbl: 'Riservatissimo', c: '#f97316' },
+    { k: 'Segreto / NATO Secret', lbl: 'Segreto', c: '#dc2626' }
+  ];
+  setHtml('chart-classif', classDefs.map(function(d) {
+    const cnt = subset.filter(function(t) { return (t.classif || 'Non Classificato') === d.k; }).length;
+    const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
+    return buildHbarRowHtml(d.lbl, '<b>' + cnt + '</b> (' + pct + '%)', pct, d.c);
+  }).join(''));
+
+  setHtml('chart-punct-sec', VALID_SECTIONS.map(function(s) {
+    const st = punctBySec[s];
+    const pct = st.base > 0 ? Math.round((st.onTime / st.base) * 100) : 0;
+    const rightTxt = (st.base > 0 ? ('<b>' + pct + '%</b> (' + st.onTime + '/' + st.base + ')') : '—') +
+      (st.exp > 0 ? (' <span style="color:#ef4444; font-weight:700;">• ' + st.exp + ' scad.</span>') : '');
+    return buildHbarRowHtml(s, rightTxt, pct, pct >= 80 || st.base === 0 ? '#10b981' : (pct >= 50 ? '#f59e0b' : '#ef4444'));
+  }).join(''));
+
+  if (pcnWaitingCount === 0) {
+    setHtml('chart-pcn-open', '<div style="font-size:0.8rem; color:var(--muted); font-style:italic;">Nessuna pratica attualmente in attesa PCN</div>');
+  } else {
+    setHtml('chart-pcn-open', VALID_SECTIONS.map(function(s) {
+      const ps = pcnWaitBySec[s];
+      const pct = Math.round((ps.cnt / pcnWaitingCount) * 100);
+      const avg = ps.cnt > 0 ? (ps.sum / ps.cnt).toFixed(1).replace('.', ',') + ' gg' : '';
+      const rightTxt = ps.cnt > 0
+        ? ('<b>' + ps.cnt + '</b> • med. ' + avg + (ps.oldestCode ? (' (max ' + escapeHtml(ps.oldestCode) + ' ' + ps.maxDays + 'gg)') : ''))
+        : '<span style="color:var(--muted);">0</span>';
+      return buildHbarRowHtml(s, rightTxt, pct, '#f59e0b');
+    }).join(''));
   }
-  const matrixApproversEl = document.getElementById('stats-matrix-approvers');
-  if (matrixApproversEl) {
-    matrixApproversEl.innerHTML = buildStatsMatrixHtml(subset, APPROVERS_LIST, function(t) { return normalizeApprover(t.dest); }, 'approver');
+
+  setHtml('stats-matrix-types', buildStatsMatrixHtml(subset, TIPI_ORDER, function(t) { return t.tipo || 'Altro'; }, 'tipo'));
+  setHtml('stats-matrix-approvers', buildStatsMatrixHtml(subset, APPROVERS_LIST, function(t) { return normalizeApprover(t.dest); }, 'approver'));
+}
+
+function buildHbarRowHtml(labelHtml, rightHtml, pct, color) {
+  return '<div class="hbar-item"><div class="hbar-top"><span><b>' + escapeHtml(labelHtml) + '</b></span><span>' + rightHtml + '</span></div>' +
+    '<div class="hbar-track"><div class="hbar-fill" style="width:' + Math.max(0, Math.min(100, pct)) + '%; background:' + color + ';"></div></div></div>';
+}
+
+function buildAvgBarsHtml(mapObj, color) {
+  const entries = Object.keys(mapObj).map(function(k) {
+    const it = mapObj[k];
+    return { key: k, avg: it.sum / it.cnt, cnt: it.cnt };
+  }).sort(function(a, b) { return b.avg - a.avg; });
+  if (entries.length === 0) {
+    return '<div style="font-size:0.8rem; color:var(--muted); font-style:italic;">Nessuna completata con date</div>';
   }
+  const maxAvg = Math.max(0.1, entries[0].avg);
+  return entries.map(function(e) {
+    const pct = Math.round((e.avg / maxAvg) * 100);
+    return buildHbarRowHtml(e.key, '<b>' + e.avg.toFixed(1).replace('.', ',') + ' gg</b> <small style="color:var(--muted);">(n=' + e.cnt + ')</small>', pct, color);
+  }).join('');
 }
 
 function buildStatsMatrixHtml(items, cols, getColFn, kind) {
