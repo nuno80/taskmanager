@@ -22,6 +22,7 @@ let calDate = new Date();
 let calMode = 'month';
 let hideCompleted = true;
 let sortDirection = 'asc';  // 'asc' | 'desc'
+let completedSortOrder = 'desc'; // 'desc' = più recenti prima (default), 'asc' = più vecchi prima
 let selectedTaskIds = new Set();
 
 function getActiveSectionFilter() {
@@ -131,10 +132,40 @@ function evaluateTask(t) {
   return { badge: '<span class="badge b-ok">' + daysLeft + ' gg</span>', shortText: daysLeft + ' gg (' + formatD(t.date) + ')', cardClass: 'c-blue', code: 'OK' };
 }
 
+function isApprovalStatus(status) {
+  return String(status || '').trim().toLowerCase().startsWith('in approv.');
+}
+
+function isDueWithin48Hours(t) {
+  if (!t || !t.date || isClosedStatus(t.status)) return false;
+  const timeStr = (t.time && /^\d{1,2}:\d{2}/.test(t.time)) ? t.time.slice(0, 5) : '12:00';
+  const dueMs = new Date(t.date + 'T' + timeStr + ':00').getTime();
+  if (isNaN(dueMs)) return false;
+  const diffHours = (dueMs - Date.now()) / 3600000;
+  return diffHours <= 48; // include <48h, <24h e pratiche già scadute
+}
+
 /* -------------------------------------------------------------------------
    FILTRI, ORDINAMENTO & RENDERING PRINCIPALE
    ------------------------------------------------------------------------- */
-const STATUS_WEIGHT = { 'Da iniziare': 1, 'In lavorazione': 2, 'In verifica intermedia': 3, 'Pronto per consegna': 4, 'Completato': 5, 'Annullato': 6 };
+const STATUS_WEIGHT = {
+  'In lavorazione': 1,
+  'Coord. int.': 2,
+  'Coord. area SCa': 3,
+  'Coord. extra SCa': 4,
+  'In approv. CaSez': 5,
+  'In approv. VCU': 6,
+  'In approv. CU': 7,
+  'In approv. VCR': 8,
+  'In approv. CR': 9,
+  'In approv. SCaSMD': 10,
+  'In approv. CaSMD': 11,
+  'In approv. UG': 12,
+  'Completata': 13,
+  'Completato': 13,
+  'Annullata': 14,
+  'Annullato': 14
+};
 const PRIO_WEIGHT   = { 'Critica / Flash': 1, 'Urgente': 2, 'Alta': 2, 'Ordinario': 3, 'Media': 3, 'Bassa': 4 };
 
 function compareByDue(a, b) {
@@ -142,6 +173,38 @@ function compareByDue(a, b) {
   if (a.date) return -1;
   if (b.date) return 1;
   return String(b.code || '').localeCompare(String(a.code || ''));
+}
+
+const TIPI_ORDER = ['Appunto', 'Coordinazione', 'Briefing', 'Schede', 'Flash Card', 'Dossier', 'Altro'];
+
+let briefingSortKey = 'due';
+let briefingSortDir = 1;
+
+const BRIEFING_SORTERS = {
+  tipo: function(a, b) {
+    const ta = TIPI_ORDER.indexOf(a.tipo || 'Altro');
+    const tb = TIPI_ORDER.indexOf(b.tipo || 'Altro');
+    return (ta === -1 ? TIPI_ORDER.length : ta) - (tb === -1 ? TIPI_ORDER.length : tb);
+  },
+  due: compareByDue,
+  sec: function(a, b) { return String(a.sec || '').localeCompare(String(b.sec || ''), 'it'); },
+  approv: function(a, b) { return String(normalizeApprover(a.dest)).localeCompare(String(normalizeApprover(b.dest)), 'it'); },
+  stato: function(a, b) {
+    const wa = STATUS_WEIGHT[a.status] || 99;
+    const wb = STATUS_WEIGHT[b.status] || 99;
+    if (wa !== wb) return wa - wb;
+    return String(a.status || '').localeCompare(String(b.status || ''), 'it');
+  }
+};
+
+function briefingSortFn() {
+  const primary = BRIEFING_SORTERS[briefingSortKey] || compareByDue;
+  const dir = briefingSortDir;
+  return function(a, b) {
+    const c = primary(a, b);
+    if (c !== 0) return c * dir;
+    return compareByDue(a, b);
+  };
 }
 
 function compareAto(a, b) {
@@ -221,7 +284,8 @@ function updateSidebarCounters() {
       'NATO': '🔵 NATO (' + baseForSections.filter(function(t) { return t.sec === 'NATO'; }).length + ')',
       'UE': '🟡 UE (' + baseForSections.filter(function(t) { return t.sec === 'UE'; }).length + ')',
       'ONU': '🟣 ONU (' + baseForSections.filter(function(t) { return t.sec === 'ONU'; }).length + ')',
-      'FOI': '🟢 FOI (' + baseForSections.filter(function(t) { return t.sec === 'FOI'; }).length + ')'
+      'FOI': '🟢 FOI (' + baseForSections.filter(function(t) { return t.sec === 'FOI'; }).length + ')',
+      'Ufficio': '🏛️ Ufficio OI (' + baseForSections.filter(function(t) { return t.sec === 'Ufficio'; }).length + ')'
     };
     for (let i = 0; i < secSelect.options.length; i++) {
       const opt = secSelect.options[i];
@@ -326,15 +390,53 @@ function setKanbanGroup(mode) {
   render();
 }
 
+function getApproverBadgeStyle(rawLabel) {
+  const clean = String(rawLabel || '').trim()
+    .replace(/^in\s+approv\.?\s*/i, '')
+    .replace(/\./g, '')
+    .toUpperCase();
+
+  let bg = '#f1f5f9', fg = '#334155', bd = '#cbd5e1';
+
+  if (clean === 'CASEZ' || clean === 'CS') {
+    bg = '#bae6fd'; fg = '#0c4a6e'; bd = '#7dd3fc';
+  } else if (clean === 'VCU') {
+    bg = '#fed7aa'; fg = '#7c2d12'; bd = '#fdba74';
+  } else if (clean === 'CU' || clean === 'CU/VCU') {
+    bg = '#1d4ed8'; fg = '#ffffff'; bd = '#1e40af';
+  } else if (clean === 'VCR') {
+    bg = '#ffffff'; fg = '#1e293b'; bd = '#cbd5e1';
+  } else if (clean === 'CR') {
+    bg = '#fef08a'; fg = '#713f12'; bd = '#facc15';
+  } else if (clean === 'SCASMD') {
+    bg = '#15803d'; fg = '#ffffff'; bd = '#166534';
+  } else if (clean === 'CASMD') {
+    bg = '#dc2626'; fg = '#ffffff'; bd = '#b91c1c';
+  }
+
+  return 'background:' + bg + '; color:' + fg + '; border:1px solid ' + bd + '; font-weight:700;';
+}
+
+function getSectionAvatarInfo(sec) {
+  const safeSec = sanitizeSection(sec);
+  if (safeSec === 'Ufficio') {
+    return { code: 'OI', bg: '#eab308', fg: '#111827', title: 'Intero Ufficio OI' };
+  }
+  return {
+    code: safeSec.slice(0, 2),
+    bg: SEC_COLORS[safeSec] || '#64748b',
+    fg: (safeSec === 'UE') ? '#111827' : '#ffffff',
+    title: 'Sezione ' + safeSec
+  };
+}
+
 function renderKanbanCard(t) {
   const ev = evaluateTask(t);
   const editable = canEditTask(t);
   const isAdmin = currentUser && currentUser.role === 'admin';
   const canDragHere = (kanbanGroup === 'sec') ? Boolean(isAdmin) : Boolean(editable);
-  const safeSec = sanitizeSection(t.sec);
   const safeId = escapeHtml(t.id);
-  const secColor = SEC_COLORS[safeSec] || '#64748b';
-  const secTextCol = (safeSec === 'UE') ? '#111827' : '#ffffff';
+  const av = getSectionAvatarInfo(t.sec);
   const urgPill = (ev.code === 'EXP' || ev.code === '24H') ? '<span class="k-pill p-urg">' + (ev.code === 'EXP' ? 'SCADUTO' : '≤ 24h') + '</span>'
                 : (ev.code === '48H') ? '<span class="k-pill p-warn">≤ 48h</span>'
                 : (ev.code === 'MID') ? '<span class="k-pill p-mid">Verifica -7gg</span>' : '';
@@ -345,19 +447,39 @@ function renderKanbanCard(t) {
     ? '<span class="k-pill p-chk' + (chkDone === chkList.length ? ' all-done' : '') + '" title="Avanzamento passaggi interni">☑ ' + chkDone + '/' + chkList.length + '</span>'
     : '';
 
-  return '<div class="k-card ' + ev.cardClass + '" draggable="' + (canDragHere ? 'true' : 'false') + '" data-task-id="' + safeId + '" data-action="edit" data-id="' + safeId + '">' +
+  let secChecksPill = '';
+  if (sanitizeSection(t.sec) === 'Ufficio') {
+    const sc = t.secChecks || {};
+    const scDone = BASE_SECTIONS.filter(function(s) { return Boolean(sc[s]); }).length;
+    secChecksPill = '<span class="k-pill p-chk' + (scDone === 4 ? ' all-done' : '') + '" title="Contributi sezioni: ' + BASE_SECTIONS.map(function(s) { return s + (sc[s] ? ' ✓' : ' •'); }).join(' ') + '">Sez. ' + scDone + '/4</span>';
+  }
+
+  const statusText = String(t.status || '').trim();
+  const showStatusBadge = Boolean(statusText) && (
+    (kanbanGroup === 'sec') || isApprovalStatus(statusText) || isDueWithin48Hours(t)
+  );
+  const statusStyle = isApprovalStatus(statusText) ? (' style="' + getApproverBadgeStyle(statusText) + '"') : '';
+  const statusPill = showStatusBadge
+    ? '<span class="k-pill"' + statusStyle + '>' + escapeHtml(statusText) + '</span>'
+    : '';
+
+  const destText = normalizeApprover(t.dest);
+  const destPill = '<span class="k-pill" style="' + getApproverBadgeStyle(destText) + '">' + escapeHtml(destText) + '</span>';
+  const expiredClass = (ev.code === 'EXP') ? ' is-expired' : '';
+
+  return '<div class="k-card ' + ev.cardClass + expiredClass + '" draggable="' + (canDragHere ? 'true' : 'false') + '" data-task-id="' + safeId + '" data-action="edit" data-id="' + safeId + '">' +
     '<div class="k-top">' +
-      '<div class="k-sec-av" style="background:' + secColor + '; color:' + secTextCol + ';" title="Sezione ' + safeSec + '">' + safeSec.slice(0, 2) + '</div>' +
+      '<div class="k-sec-av" style="background:' + av.bg + '; color:' + av.fg + ';" title="' + escapeHtml(av.title) + '">' + av.code + '</div>' +
       '<div class="k-title">' + escapeHtml(t.title) + '</div>' +
     '</div>' +
     '<div class="k-tags">' +
-      '<span class="k-pill p-code">' + escapeHtml(t.code || '-') + '</span>' +
       urgPill +
+      secChecksPill +
       chkPill +
-      '<span class="k-pill">' + escapeHtml(normalizeApprover(t.dest)) + '</span>' +
-      (kanbanGroup === 'sec' ? '<span class="k-pill">' + escapeHtml(t.status) + '</span>' : '') +
+      statusPill +
+      destPill +
       (t.ato ? '<span class="k-pill">ATO #' + escapeHtml(t.ato) + '</span>' : '') +
-      (t.link ? '<button type="button" class="k-link-pill" data-action="open-link" data-id="' + safeId + '" title="' + escapeHtml(t.link) + '">Apri</button>' : '') +
+      (t.link ? '<button type="button" class="k-link-pill" data-action="open-link" data-id="' + safeId + '" title="' + escapeHtml(t.link) + '">Link</button>' : '') +
     '</div>' +
     '<div class="k-foot">' +
       '<span>' + escapeHtml(ev.shortText) + '</span>' +
@@ -369,32 +491,121 @@ function renderKanbanCard(t) {
   '</div>';
 }
 
+function renderUfficioTransversalBanner(ufficioTasks) {
+  if (!ufficioTasks || ufficioTasks.length === 0) return '';
+  const rowsHtml = ufficioTasks.map(function(t) {
+    const ev = evaluateTask(t);
+    const editable = canEditTask(t);
+    const safeId = escapeHtml(t.id);
+    const sc = t.secChecks || {};
+    const doneCount = BASE_SECTIONS.filter(function(s) { return Boolean(sc[s]); }).length;
+    const allReady = doneCount === 4;
+    const expiredClass = (ev.code === 'EXP') ? ' is-expired' : '';
+    const urgPill = (ev.code === 'EXP' || ev.code === '24H') ? '<span class="k-pill p-urg">' + (ev.code === 'EXP' ? 'SCADUTO' : '≤ 24h') + '</span>'
+                  : (ev.code === '48H') ? '<span class="k-pill p-warn">≤ 48h</span>'
+                  : (ev.code === 'MID') ? '<span class="k-pill p-mid">Verifica -7gg</span>' : '';
+
+    const statusText = String(t.status || '').trim();
+    const statusStyle = isApprovalStatus(statusText) ? (' style="' + getApproverBadgeStyle(statusText) + '"') : '';
+    const destText = normalizeApprover(t.dest);
+
+    const checksHtml = BASE_SECTIONS.map(function(s) {
+      const isOn = Boolean(sc[s]);
+      return '<button type="button" class="sec-chk-btn' + (isOn ? ' checked' : '') + '" data-sec="' + s + '" data-action="toggle-ufficio-sec" data-id="' + safeId + '" data-check-sec="' + s + '"' + (editable ? '' : ' disabled') + '>' +
+        '<span class="box">' + (isOn ? '✓' : '') + '</span>' +
+        '<span>' + s + '</span>' +
+      '</button>';
+    }).join('');
+
+    return '<div class="ufficio-row' + (allReady ? ' all-ready' : '') + expiredClass + '" data-action="edit" data-id="' + safeId + '">' +
+      '<div>' +
+        '<div class="u-info-title">' + escapeHtml(t.title) + '</div>' +
+        '<div class="u-info-meta">' +
+          '<span class="k-pill" style="background:#eab308; color:#111827; font-weight:800;">OI</span>' +
+          urgPill +
+          '<span class="k-pill">⏰ ' + escapeHtml(ev.shortText) + '</span>' +
+          (statusText ? '<span class="k-pill"' + statusStyle + '>' + escapeHtml(statusText) + '</span>' : '') +
+          '<span class="k-pill" style="' + getApproverBadgeStyle(destText) + '">' + escapeHtml(destText) + '</span>' +
+          (t.ato ? '<span class="k-pill">ATO #' + escapeHtml(t.ato) + '</span>' : '') +
+          (t.link ? '<button type="button" class="k-link-pill" data-action="open-link" data-id="' + safeId + '" title="' + escapeHtml(t.link) + '">Link</button>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="sec-checks-wrap">' + checksHtml + '</div>' +
+      '<div class="u-progress">' +
+        '<span class="u-prog-badge' + (allReady ? ' done' : '') + '">' + (allReady ? '✓ 4/4 Pronto' : (doneCount + '/4 Sezioni')) + '</span>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  return '<div class="ufficio-banner">' +
+    '<div class="ufficio-banner-head">' +
+      '<div class="ufficio-banner-title">' +
+        '<span class="ufficio-pill-head">OI</span>' +
+        '<span>Task Trasversali Ufficio (Tutte le Sezioni)</span>' +
+      '</div>' +
+      '<span class="ufficio-banner-cnt">' + ufficioTasks.length + '</span>' +
+    '</div>' +
+    '<div class="ufficio-tasks-list">' + rowsHtml + '</div>' +
+  '</div>';
+}
+
 function renderKanban(list) {
   const board = document.getElementById('view-board');
   if (kanbanGroup === 'sec') {
-    board.innerHTML = VALID_SECTIONS.map(function(sec) {
-      const items = list.filter(function(t) { return t.sec === sec; });
+    const ufficioTasks = list.filter(function(t) { return sanitizeSection(t.sec) === 'Ufficio'; });
+    const bannerHtml = renderUfficioTransversalBanner(ufficioTasks);
+    const colsHtml = BASE_SECTIONS.map(function(sec) {
+      const items = list.filter(function(t) { return sanitizeSection(t.sec) === sec; });
       return '<div class="k-col" data-k-drop-sec="' + sec + '">' +
         '<div class="k-head"><span class="sec-badge sec-' + sec + '">' + sec + '</span> <span class="k-cnt">' + items.length + '</span></div>' +
         '<div class="k-body">' + items.map(renderKanbanCard).join('') + '</div>' +
       '</div>';
     }).join('');
+
+    board.classList.toggle('has-ufficio-banner', Boolean(bannerHtml));
+    board.innerHTML = bannerHtml + (bannerHtml ? ('<div class="k-sec-cols-wrap">' + colsHtml + '</div>') : colsHtml);
     return;
   }
 
-  // Modalità "Per Stato" (4 colonne pulite)
-  const statusCols = [
-    { key: 'Da iniziare', title: 'Da iniziare', match: function(s) { return s === 'Da iniziare'; } },
-    { key: 'In lavorazione', title: 'In lavorazione', match: function(s) { return s === 'In lavorazione'; } },
-    { key: 'In verifica intermedia', title: 'Verifica / Pronti', match: function(s) { return s === 'In verifica intermedia' || s === 'Pronto per consegna'; } },
-    { key: 'Completato', title: 'Completati', match: function(s) { return isClosedStatus(s); } }
+  board.classList.remove('has-ufficio-banner');
+
+  // Modalità "Per Stato" (4 colonne: In lavorazione, In approvazione, In scadenza, Completati)
+  const columns = [
+    { key: 'In lavorazione', title: 'In lavorazione', dropStatus: 'In lavorazione', items: [] },
+    { key: 'In approvazione', title: 'In approvazione', dropStatus: 'In approv. CaSez', items: [] },
+    { key: 'In scadenza', title: 'In scadenza (<48h)', dropStatus: '__AUTO_DUE__', items: [] },
+    { key: 'Completati', title: 'Completati', dropStatus: 'Completata', items: [] }
   ];
 
-  board.innerHTML = statusCols.map(function(col) {
-    const items = list.filter(function(t) { return col.match(t.status || 'In lavorazione'); });
-    return '<div class="k-col" data-k-drop-status="' + col.key + '">' +
-      '<div class="k-head">' + col.title + ' <span class="k-cnt">' + items.length + '</span></div>' +
-      '<div class="k-body">' + items.map(renderKanbanCard).join('') + '</div>' +
+  list.forEach(function(t) {
+    if (isClosedStatus(t.status)) {
+      columns[3].items.push(t);
+    } else if (isDueWithin48Hours(t)) {
+      columns[2].items.push(t);
+    } else if (isApprovalStatus(t.status)) {
+      columns[1].items.push(t);
+    } else {
+      columns[0].items.push(t);
+    }
+  });
+
+  const getClosedTs = function(t) {
+    const ref = t.completedAt || t.updatedAt || (t.date ? (t.date + 'T' + (t.time || '12:00')) : '') || t.createdAt || '';
+    const ms = ref ? new Date(ref).getTime() : 0;
+    return isNaN(ms) ? 0 : ms;
+  };
+  columns[3].items.sort(function(a, b) {
+    const diff = getClosedTs(b) - getClosedTs(a);
+    return completedSortOrder === 'desc' ? diff : -diff;
+  });
+
+  board.innerHTML = columns.map(function(col) {
+    const sortBtn = col.key === 'Completati'
+      ? '<button type="button" class="k-sort-done-btn" id="btn-toggle-done-order" title="Inverti ordine completati">' + (completedSortOrder === 'desc' ? '↓ Recenti' : '↑ Vecchi') + '</button>'
+      : '';
+    return '<div class="k-col" data-k-drop-status="' + escapeHtml(col.dropStatus) + '">' +
+      '<div class="k-head">' + escapeHtml(col.title) + ' <span class="k-cnt">' + col.items.length + '</span>' + sortBtn + '</div>' +
+      '<div class="k-body">' + col.items.map(renderKanbanCard).join('') + '</div>' +
     '</div>';
   }).join('');
 }
@@ -436,7 +647,7 @@ function renderTable(list) {
       '<td><span class="code-badge">' + escapeHtml(t.code || '-') + '</span></td>' +
       '<td><b>' + escapeHtml(t.ato || '-') + '</b></td>' +
       '<td>' + ev.badge + '<br><small>' + (t.date ? escapeHtml(formatD(t.date) + ' ' + (t.time || '')) : '') + '</small></td>' +
-      '<td><span class="sec-badge sec-' + safeSec + '">' + safeSec + '</span></td>' +
+      '<td><span class="sec-badge sec-' + safeSec + '"' + (safeSec === 'Ufficio' ? ' style="background:#eab308; color:#111827; font-weight:800;"' : '') + '>' + (safeSec === 'Ufficio' ? 'OI' : safeSec) + '</span></td>' +
       '<td>' + escapeHtml(t.tipo) + '</td>' +
       '<td>' + escapeHtml(t.prio) + '</td>' +
       '<td><small>' + escapeHtml(t.classif) + '</small></td>' +
@@ -700,7 +911,7 @@ function renderStats() {
       '<div class="month-lbl">' + lbl + '</div></div>';
   }).join('');
 
-  const secCounts = { NATO: 0, UE: 0, ONU: 0, FOI: 0 };
+  const secCounts = { NATO: 0, UE: 0, ONU: 0, FOI: 0, Ufficio: 0 };
   subset.forEach(function(t) { if (secCounts[t.sec] !== undefined) secCounts[t.sec]++; });
   const r = 56, circ = 2 * Math.PI * r;
   let offset = 0, circlesSvg = '';
@@ -720,12 +931,23 @@ function renderStats() {
     }).join('') + '</div>';
 
   const stList = [
-    { k: 'Da iniziare', c: '#64748b' }, { k: 'In lavorazione', c: '#2589f5' },
-    { k: 'In verifica intermedia', c: '#8b5cf6' }, { k: 'Pronto per consegna', c: '#f59e0b' },
-    { k: 'Completato', c: '#22c55e' }, { k: 'Annullato', c: '#ef4444' }
+    { k: 'In lavorazione', c: '#2589f5' },
+    { k: 'Coord. int.', c: '#0ea5e9' },
+    { k: 'Coord. area SCa', c: '#06b6d4' },
+    { k: 'Coord. extra SCa', c: '#14b8a6' },
+    { k: 'In approv. CaSez', c: '#8b5cf6' },
+    { k: 'In approv. VCU', c: '#7c3aed' },
+    { k: 'In approv. CU', c: '#6d28d9' },
+    { k: 'In approv. VCR', c: '#0284c7' },
+    { k: 'In approv. CR', c: '#0369a1' },
+    { k: 'In approv. SCaSMD', c: '#d97706' },
+    { k: 'In approv. CaSMD', c: '#b45309' },
+    { k: 'In approv. UG', c: '#0d9488' },
+    { k: 'Completata', c: '#22c55e', match: function(s) { return String(s || '').toLowerCase().startsWith('completat'); } },
+    { k: 'Annullata', c: '#ef4444', match: function(s) { return String(s || '').toLowerCase().startsWith('annullat'); } }
   ];
   document.getElementById('chart-status').innerHTML = stList.map(function(st) {
-    const cnt = subset.filter(function(t) { return t.status === st.k; }).length;
+    const cnt = subset.filter(function(t) { return st.match ? st.match(t.status) : (t.status === st.k); }).length;
     const pct = total > 0 ? Math.round((cnt / total) * 100) : 0;
     return '<div class="hbar-item"><div class="hbar-top"><span>' + st.k + '</span><span><b>' + cnt + '</b> (' + pct + '%)</span></div><div class="hbar-track"><div class="hbar-fill" style="width:' + pct + '%; background:' + st.c + ';"></div></div></div>';
   }).join('');
@@ -795,23 +1017,25 @@ function buildBriefingHtml(secFilter, includeDone7d) {
     }
   });
 
-  gCrit.sort(compareByDue);
-  gMid.sort(compareByDue);
-  gActive.sort(compareByDue);
-  gDone7.sort(compareByDue);
+  const briefSort = briefingSortFn();
+  gCrit.sort(briefSort);
+  gMid.sort(briefSort);
+  gActive.sort(briefSort);
+  gDone7.sort(briefSort);
 
   function renderGroupTable(items, emptyMsg) {
     if (items.length === 0) {
       return '<div style="font-style:italic; color:#64748b; padding:8px 0; font-size:9.5pt;">' + emptyMsg + '</div>';
     }
-    let html = '<table style="width:100%; border-collapse:collapse; margin-bottom:18px; font-family:Calibri,Segoe UI,Arial,sans-serif; font-size:9.5pt;">' +
+    let html = '<table style="width:100%; border-collapse:collapse; margin-bottom:18px; table-layout:fixed; font-family:Calibri,Segoe UI,Arial,sans-serif; font-size:9.5pt;">' +
       '<thead><tr style="background:#0f1b38; color:#ffffff; text-align:left;">' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:11%;">Codice</th>' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:7%;">Sez.</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:9%;">Tipologia</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:6%;">Sez.</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px;">Oggetto</th>' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:11%;">Approv.</th>' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:14%;">Scadenza</th>' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:22%;">Stato / Note PCN</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:20%;">Note Operative</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:8%;">Approv.</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:15%;">Scadenza</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:18%;">Stato / Note PCN</th>' +
       '</tr></thead><tbody>';
 
     items.forEach(function(t, idx) {
@@ -828,12 +1052,13 @@ function buildBriefingHtml(secFilter, includeDone7d) {
       const atoStr = t.ato ? (' <small style="color:#64748b;">(ATO: ' + escapeHtml(t.ato) + ')</small>') : '';
 
       html += '<tr style="background:' + rowBg + ';">' +
-        '<td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700; color:#0f172a;">' + escapeHtml(t.code || '-') + '</td>' +
+        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.tipo || 'Altro') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px;"><strong style="color:' + secColor + ';">' + escapeHtml(t.sec || '-') + '</strong></td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#1e293b;"><b>' + escapeHtml(t.title || '-') + '</b>' + atoStr + '</td>' +
+        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155; font-size:8.5pt;">' + (t.notes ? escapeHtml(t.notes).replace(/\r?\n/g, '<br>') : '<span style="color:#94a3b8;">-</span>') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(normalizeApprover(t.dest)) + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:600;">' + dueStr + '</td>' +
-        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.status || 'Da iniziare') + pcnBadge + '</td>' +
+        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.status || 'In lavorazione') + pcnBadge + '</td>' +
         '</tr>';
     });
     html += '</tbody></table>';

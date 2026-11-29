@@ -6,7 +6,7 @@
 <title>Task Tracker Operativo Uff. OI — Setup Amministratore</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 110'%3E%3Cpath d='M50 4 L92 18 L92 54 C92 80 74 98 50 106 C26 98 8 80 8 54 L8 18 Z' fill='%230f1b38' stroke='%23eab308' stroke-width='6'/%3E%3Cpath d='M50 18 L57 43 L82 50 L57 57 L50 82 L43 57 L18 50 L43 43 Z' fill='%2338bdf8'/%3E%3Ccircle cx='50' cy='50' r='8' fill='%23eab308'/%3E%3Cpath d='M56 64 L66 74 L84 52' fill='none' stroke='%2322c55e' stroke-width='8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
-<script src="/_aistudio-iframe.js?v=29045eb3"></script></head>
+</head>
 <body>
 
 <!-- SCHERMATA DI AVVIO: CONNESSIONE ARCHIVIO CONDIVISO & LOGIN UTENTE -->
@@ -25,9 +25,8 @@
           <path d="M64 84 L71 91 L85 76" fill="none" stroke="#22c55e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <div>
-          <h2 style="font-size:1.15rem;">TASK TRACKER UFF. OI</h2>
+          <h2 style="font-size:1.15rem;">TASK TRACKER UFF. OI (SETUP ADMIN)</h2>
           <div style="font-size:0.7rem; color:#d97706; font-weight:700; letter-spacing:0.8px;">ARCHIVIO MULTI-UTENTE IN RETE LOCALE</div>
-          <div style="display:inline-block; margin-top:4px; padding:2px 8px; border-radius:4px; background:#dc2626; color:#ffffff; font-size:0.72rem; font-weight:700; letter-spacing:0.5px;">⚙️ MODALITÀ SETUP AMMINISTRATORE</div>
         </div>
       </div>
       <button type="button" id="btn-theme-auth" class="pill-ctrl" title="Cambia tema Chiaro/Scuro">🌙 Scuro</button>
@@ -210,6 +209,7 @@
         <option value="UE">🟡 UE</option>
         <option value="ONU">🟣 ONU</option>
         <option value="FOI">🟢 FOI</option>
+        <option value="Ufficio">🏛️ Ufficio OI</option>
       </select>
       <button type="button" id="btn-qf-mysec" class="pill-ctrl hidden" title="Filtra solo la tua sezione">👤 Mia Sez.</button>
       <button type="button" id="btn-qf-pcn" class="pill-ctrl" title="Pratiche consegnate a Prot./PCN ma non ancora rientrate">📤 Attesa PCN (<span id="qf-pcn-cnt">0</span>)</button>
@@ -237,12 +237,20 @@
       </select>
       <select id="f-status" title="Filtra per stato">
         <option value="">Stati</option>
-        <option value="Da iniziare">Da iniziare</option>
         <option value="In lavorazione">In lavorazione</option>
-        <option value="In verifica intermedia">In verifica</option>
-        <option value="Pronto per consegna">Pronto</option>
-        <option value="Completato">Completato</option>
-        <option value="Annullato">Annullato</option>
+        <option value="Coord. int.">Coord. int.</option>
+        <option value="Coord. area SCa">Coord. area SCa</option>
+        <option value="Coord. extra SCa">Coord. extra SCa</option>
+        <option value="In approv. CaSez">In approv. CaSez</option>
+        <option value="In approv. VCU">In approv. VCU</option>
+        <option value="In approv. CU">In approv. CU</option>
+        <option value="In approv. VCR">In approv. VCR</option>
+        <option value="In approv. CR">In approv. CR</option>
+        <option value="In approv. SCaSMD">In approv. SCaSMD</option>
+        <option value="In approv. CaSMD">In approv. CaSMD</option>
+        <option value="In approv. UG">In approv. UG</option>
+        <option value="Completata">Completata</option>
+        <option value="Annullata">Annullata</option>
       </select>
       <select id="f-sort" title="Ordina pratiche">
         <option value="due">Ordina: Scadenza</option>
@@ -285,12 +293,20 @@
         <div class="batch-controls">
           <select id="batch-status-select" class="pill-ctrl" title="Nuovo stato per le pratiche selezionate">
             <option value="">Cambia Stato...</option>
-            <option value="Da iniziare">Da iniziare</option>
             <option value="In lavorazione">In lavorazione</option>
-            <option value="In verifica intermedia">In verifica intermedia</option>
-            <option value="Pronto per consegna">Pronto per consegna</option>
-            <option value="Completato">Completato</option>
-            <option value="Annullato">Annullato</option>
+        <option value="Coord. int.">Coord. int.</option>
+        <option value="Coord. area SCa">Coord. area SCa</option>
+        <option value="Coord. extra SCa">Coord. extra SCa</option>
+            <option value="In approv. CaSez">In approv. CaSez</option>
+            <option value="In approv. VCU">In approv. VCU</option>
+            <option value="In approv. CU">In approv. CU</option>
+            <option value="In approv. VCR">In approv. VCR</option>
+            <option value="In approv. CR">In approv. CR</option>
+            <option value="In approv. SCaSMD">In approv. SCaSMD</option>
+            <option value="In approv. CaSMD">In approv. CaSMD</option>
+            <option value="In approv. UG">In approv. UG</option>
+            <option value="Completata">Completata</option>
+            <option value="Annullata">Annullata</option>
           </select>
           <button type="button" id="btn-batch-apply-status" class="std-btn btn-primary" style="padding:5px 10px;">Applica Stato</button>
           <input type="date" id="batch-date-input" class="pill-ctrl" title="Nuova scadenza per le pratiche selezionate">
@@ -352,6 +368,7 @@
             <option value="UE">Sezione UE</option>
             <option value="ONU">Sezione ONU</option>
             <option value="FOI">Sezione FOI</option>
+            <option value="Ufficio">Ufficio OI (Trasversali)</option>
           </select>
         </div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -370,7 +387,7 @@
           <div class="month-chart" id="chart-monthly"></div>
         </div>
         <div class="chart-panel">
-          <div class="chart-title"><span>Carico per Sezione</span><small>NATO • UE • ONU • FOI</small></div>
+          <div class="chart-title"><span>Carico per Sezione</span><small>NATO • UE • ONU • FOI • Ufficio</small></div>
           <div class="donut-wrap" id="chart-sections"></div>
         </div>
         <div class="chart-panel">
@@ -428,6 +445,7 @@
           <option value="UE">UE</option>
           <option value="ONU">ONU</option>
           <option value="FOI">FOI</option>
+          <option value="Ufficio">Ufficio OI</option>
         </select>
       </div>
       <div class="form-group">
@@ -510,12 +528,20 @@
       <div class="form-group">
         <label>Stato Pratica</label>
         <select id="t-status">
-          <option value="Da iniziare">Da iniziare</option>
           <option value="In lavorazione">In lavorazione</option>
-          <option value="In verifica intermedia">In verifica intermedia</option>
-          <option value="Pronto per consegna">Pronto per consegna</option>
-          <option value="Completato">Completato</option>
-          <option value="Annullato">Annullato</option>
+        <option value="Coord. int.">Coord. int.</option>
+        <option value="Coord. area SCa">Coord. area SCa</option>
+        <option value="Coord. extra SCa">Coord. extra SCa</option>
+          <option value="In approv. CaSez">In approv. CaSez</option>
+          <option value="In approv. VCU">In approv. VCU</option>
+          <option value="In approv. CU">In approv. CU</option>
+          <option value="In approv. VCR">In approv. VCR</option>
+          <option value="In approv. CR">In approv. CR</option>
+          <option value="In approv. SCaSMD">In approv. SCaSMD</option>
+          <option value="In approv. CaSMD">In approv. CaSMD</option>
+          <option value="In approv. UG">In approv. UG</option>
+          <option value="Completata">Completata</option>
+          <option value="Annullata">Annullata</option>
         </select>
       </div>
     </div>
@@ -547,7 +573,7 @@
     <div class="checklist-box" id="t-checklist-box" style="margin-top:10px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
         <label style="color:var(--muted); font-weight:600; font-size:0.81rem;">✅ Checklist / Passaggi Interni (<span id="t-chk-summary">0/0</span>)</label>
-        <button type="button" id="btn-chk-load-std" class="pill-ctrl" style="font-size:0.72rem; padding:2px 8px; cursor:pointer;" title="Carica i 5 passaggi standard dell'Ufficio">⚡ Flusso Standard (5)</button>
+        <button type="button" id="btn-chk-load-std" class="pill-ctrl" style="font-size:0.72rem; padding:2px 8px; cursor:pointer;" title="Carica gli 8 passaggi standard dell'Ufficio">⚡ Flusso Standard (8)</button>
       </div>
       <div id="t-chk-list" class="chk-list"></div>
       <div id="t-chk-add-row" style="display:flex; gap:6px; margin-top:6px;">
@@ -556,11 +582,14 @@
       </div>
       <div id="t-chk-presets-row" style="display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; align-items:center;">
         <span style="font-size:0.71rem; color:var(--muted); font-weight:600;">Preferiti:</span>
-        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Analisi documento">+ Analisi doc.</button>
-        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Parere Sezione">+ Parere Sez.</button>
-        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Coordinamento Uffici">+ Coord. Uffici</button>
-        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Approvazione CR">+ Approv. CR</button>
-        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Invio risposta">+ Invio risp.</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Email riunione preliminare">+ Email riun. prel.</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Dossier riunione preliminare">+ Dossier riun. prel.</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Richiesta obiettivi comunicativi">+ Rich. ob. com.</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Dossier obiettivi comunicativi">+ Dossier ob. com.</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Richiesta contributi">+ Rich. contributi</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Dossier">+ Dossier</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Briefing">+ Briefing</button>
+        <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Flash card">+ Flash card</button>
       </div>
     </div>
 
@@ -576,11 +605,21 @@
       <div id="modal-task-history-list" style="max-height:52vh; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface-sub); padding:8px; display:flex; flex-direction:column; gap:6px;"></div>
     </div>
 
+    <div id="modal-unsaved-bar" class="modal-unsaved-bar hidden">
+      <span>⚠️ Hai modifiche non salvate. Vuoi salvarle prima di chiudere?</span>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" id="btn-unsaved-save" class="std-btn btn-primary" style="padding:4px 10px;">Salva e chiudi</button>
+        <button type="button" id="btn-unsaved-discard" class="std-btn btn-danger" style="padding:4px 10px;">Esci senza salvare</button>
+        <button type="button" id="btn-unsaved-cancel" class="std-btn" style="padding:4px 10px;">Annulla</button>
+      </div>
+    </div>
+
     <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; flex-wrap:wrap; gap:8px;">
       <label style="font-size:0.81rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
         <input type="checkbox" id="t-mid-done"> Verifica intermedia (-7gg) effettuata
       </label>
-      <div style="display:flex; gap:8px;">
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button type="button" id="btn-create-scheda-in-modal" class="std-btn hidden" title="Crea una nuova Scheda derivata da questa pratica">📄 Crea Scheda</button>
         <button type="button" id="btn-duplicate-in-modal" class="std-btn hidden" title="Crea una nuova pratica copiando i dati di questa">📋 Duplica</button>
         <button type="button" id="btn-delete-in-modal" class="std-btn btn-danger hidden">🗑 Elimina</button>
         <button type="button" id="btn-cancel-modal" class="std-btn" title="Chiudi (ESC)">Chiudi</button>
@@ -599,6 +638,12 @@
     </div>
     <div style="font-size:0.81rem; color:var(--muted);">
       Verifica automatica su <b>N° ATO (stessa sezione e anno)</b>, <b>N° Protocollo</b> e <b>Oggetto identico/simile</b>.
+    </div>
+    <div id="dups-batch-bar" class="dup-batch-bar hidden">
+      <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-weight:600;">
+        <input type="checkbox" id="dups-select-all"> Seleziona tutti i duplicati modificabili (<span id="dups-sel-count">0</span>)
+      </label>
+      <button type="button" id="btn-dups-delete-selected" class="std-btn btn-danger" style="padding:4px 10px;" disabled>🗑️ Sposta selezionati nel Cestino</button>
     </div>
     <div id="dups-list-container" style="display:flex; flex-direction:column; gap:10px; max-height:66vh; overflow-y:auto;"></div>
   </div>
@@ -622,6 +667,7 @@
         <option value="UE">UE</option>
         <option value="ONU">ONU</option>
         <option value="FOI">FOI</option>
+        <option value="Ufficio">Ufficio OI</option>
         <option value="ADMIN">ADMIN</option>
       </select>
       <select id="log-filter-action">
@@ -692,7 +738,7 @@
       </div>
     </div>
 
-    <div style="overflow-y:auto; max-height:42vh; border:1px solid var(--border); border-radius:8px;">
+    <div style="overflow-y:auto; max-height:28vh; border:1px solid var(--border); border-radius:8px;">
       <table>
         <thead>
           <tr>
@@ -786,10 +832,20 @@
         <option value="UE">Solo Sezione UE</option>
         <option value="ONU">Solo Sezione ONU</option>
         <option value="FOI">Solo Sezione FOI</option>
+        <option value="Ufficio">Solo Ufficio OI (Trasversali)</option>
       </select>
       <label style="font-size:0.81rem; display:flex; align-items:center; gap:6px; cursor:pointer;">
         <input type="checkbox" id="briefing-inc-done" checked> Includi concluse negli ultimi 7 giorni
       </label>
+      <span style="font-size:0.81rem; color:var(--muted); margin-left:6px;">Ordina per:</span>
+      <div class="briefing-sort-group" id="briefing-sort-group">
+        <button type="button" class="bsort" data-bsort="tipo">Tipologia</button>
+        <button type="button" class="bsort active" data-bsort="due">Scadenza</button>
+        <button type="button" class="bsort" data-bsort="sec">Sezione</button>
+        <button type="button" class="bsort" data-bsort="approv">Approv.</button>
+        <button type="button" class="bsort" data-bsort="stato">Stato</button>
+        <button type="button" class="bsort" id="briefing-sort-dir" data-dir="asc" title="Inverti direzione (ascendente / discendente)">↑ ASC</button>
+      </div>
     </div>
     <div id="briefing-preview" class="briefing-sheet"></div>
   </div>
@@ -798,7 +854,7 @@
 <!-- Script classici (non moduli ES): funzionano anche aprendo il file da rete o via file:// -->
 <script>
   window.APP_MODE = 'admin_setup';
-  window.EXPECTED_DB_HINT = '';
+  window.EXPECTED_DB_HINT = 'DB (es. \\\\Server\\Uff_OI\\DB)';
 </script>
 <script src="assets/storage.js"></script>
 <script src="assets/views.js"></script>

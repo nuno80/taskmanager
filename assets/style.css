@@ -675,7 +675,7 @@ main::-webkit-scrollbar {
   font-size: 0.64rem; font-weight: 800; color: #fff; margin-top: 1px;
 }
 .k-title { font-size: 0.85rem; font-weight: 600; line-height: 1.35; word-break: break-word; flex: 1; }
-.k-card.c-gray .k-title { text-decoration: line-through; opacity: 0.75; }
+.k-card.c-gray .k-title { opacity: 0.85; }
 
 .k-tags { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .k-pill {
@@ -866,6 +866,38 @@ tr:hover { background: var(--table-hover); }
   color: #93c5fd !important;
   box-shadow: 0 0 0 1px #3b82f6 inset;
 }
+
+/* Pulsanti ordinamento Punto di Situazione */
+.briefing-sort-group {
+  display: inline-flex;
+  gap: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.briefing-sort-group .bsort {
+  background: var(--panel);
+  color: var(--muted);
+  border: 0;
+  border-right: 1px solid var(--border);
+  padding: 4px 9px;
+  font-size: 0.78rem;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.briefing-sort-group .bsort:last-child { border-right: 0; }
+.briefing-sort-group .bsort:hover { background: var(--panel-alt); color: var(--text); }
+
+.briefing-sort-group .bsort.active {
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.briefing-sort-group #briefing-sort-dir { border-left: 1px solid var(--border-strong); font-weight: 700; min-width: 62px; }
 
 /* Foglio Anteprima Punto di Situazione (sempre sfondo chiaro A4) */
 .briefing-sheet {
@@ -1058,4 +1090,239 @@ tr:hover { background: var(--table-hover); }
 }
 @media (max-width: 900px) {
   .stats-kpi-ops { grid-template-columns: minmax(0, 1fr); }
+}
+/* Bordo rosso per le schede Kanban scadute */
+.k-card.is-expired {
+  border: 2px solid #dc2626 !important;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.18);
+}
+/* =========================================================
+   FASCIA TRASVERSALE UFFICIO OI & 4 CHECKMARK SEZIONI
+   ========================================================= */
+#view-board.has-ufficio-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#view-board.has-ufficio-banner .k-sec-cols-wrap {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(230px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.ufficio-banner {
+  background: var(--surface-sub, #f8fafc);
+  border: 2px solid #eab308;
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 2px 8px rgba(15, 27, 56, 0.06);
+}
+
+.ufficio-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ufficio-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 0.85rem;
+  color: var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.ufficio-pill-head {
+  background: #eab308;
+  color: #111827;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 0.74rem;
+  font-weight: 900;
+}
+
+.ufficio-banner-cnt {
+  background: var(--border);
+  color: var(--text);
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.ufficio-row {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-left: 5px solid #eab308;
+  border-radius: 9px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
+  display: grid;
+  grid-template-columns: minmax(250px, 1.4fr) 1fr auto;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.ufficio-row:last-child {
+  margin-bottom: 0;
+}
+
+.ufficio-row:hover {
+  border-color: #94a3b8;
+}
+
+.ufficio-row.all-ready {
+  border-left-color: #16a34a;
+  background: rgba(22, 163, 74, 0.07);
+  border-color: #86efac;
+}
+
+.ufficio-row.is-expired {
+  border: 2px solid #dc2626 !important;
+}
+
+.u-info-title {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--text);
+  margin-bottom: 5px;
+}
+
+.u-info-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.sec-checks-wrap {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.sec-chk-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-sub, #f8fafc);
+  color: var(--text-soft);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.sec-chk-btn:hover:not(:disabled) {
+  border-color: #64748b;
+}
+
+.sec-chk-btn .box {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  border: 1.5px solid #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+  background: #ffffff;
+}
+
+.sec-chk-btn.checked[data-sec="NATO"] { background: rgba(37, 99, 235, 0.12); border-color: #2563eb; color: #2563eb; }
+.sec-chk-btn.checked[data-sec="NATO"] .box { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+
+.sec-chk-btn.checked[data-sec="UE"] { background: rgba(234, 179, 8, 0.16); border-color: #eab308; color: #a16207; }
+.sec-chk-btn.checked[data-sec="UE"] .box { background: #eab308; border-color: #eab308; color: #111827; }
+
+.sec-chk-btn.checked[data-sec="ONU"] { background: rgba(6, 182, 212, 0.14); border-color: #06b6d4; color: #0e7490; }
+.sec-chk-btn.checked[data-sec="ONU"] .box { background: #06b6d4; border-color: #06b6d4; color: #ffffff; }
+
+.sec-chk-btn.checked[data-sec="FOI"] { background: rgba(16, 185, 129, 0.14); border-color: #10b981; color: #047857; }
+.sec-chk-btn.checked[data-sec="FOI"] .box { background: #10b981; border-color: #10b981; color: #ffffff; }
+
+.u-progress {
+  text-align: right;
+  min-width: 105px;
+}
+
+.u-prog-badge {
+  display: inline-block;
+  padding: 4px 9px;
+  border-radius: 20px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: var(--border);
+  color: var(--text);
+}
+
+.u-prog-badge.done {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+
+
+@media (max-width: 1024px) {
+  .ufficio-row { grid-template-columns: 1fr; }
+  #view-board.has-ufficio-banner .k-sec-cols-wrap { grid-template-columns: repeat(2, 1fr); }
+}
+
+
+/* Pulsante ordine colonna Completati */
+.k-sort-done-btn {
+  margin-left: auto;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text-soft);
+  font-size: 0.69rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.k-sort-done-btn:hover { border-color: var(--border-strong); color: var(--text); }
+
+/* Avviso modifiche non salvate nel modale */
+.modal-unsaved-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--warn-box-bg);
+  border: 1px solid var(--warn-box-border);
+  color: var(--warn-box-text);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 0.8rem;
+}
+
+/* Barra selezione multipla duplicati */
+.dup-batch-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 0.8rem;
 }

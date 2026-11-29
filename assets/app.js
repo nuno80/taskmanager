@@ -1,6 +1,7 @@
 /* =========================================================
-   app.js — Modali, controllo conflitti ottimistico, duplicati,
-   migrazione Excel/CSV, tema, eventi e Drag & Drop sicuro.
+   app.js — Modali, duplicati, checklist, cronologia, template,
+   azioni batch, migrazione Excel/CSV, tema, eventi e Drag & Drop
+   con Salvataggio Ottimistico (0ms UI + coda accorpata SMB).
    ========================================================= */
 
 /* -------------------------------------------------------------------------
@@ -40,9 +41,30 @@ function toggleRail() {
   setRailExpanded(rail ? rail.classList.contains('collapsed') : false);
 }
 
-// Stato Drag & Drop e versione caricata nel modale (controllo conflitti)
+// Stato Drag & Drop
 let draggedTaskId = null;
-let editingTaskLoadedUpdatedAt = null;
+
+// Helper non bloccanti per scrittura Audit Log mensile in background
+function appendAuditLogInBackground(action, sec, targetTitle, details) {
+  (async function() {
+    try {
+      await appendAuditLog(action, sec, targetTitle, details);
+    } catch (err) {
+      console.warn('Errore scrittura Audit Log in background (non bloccante):', err);
+    }
+  })();
+}
+
+function appendAuditLogsBatchInBackground(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  (async function() {
+    try {
+      await appendAuditLogsBatch(entries);
+    } catch (err) {
+      console.warn('Errore scrittura Audit Log batch in background (non bloccante):', err);
+    }
+  })();
+}
 
 /* -------------------------------------------------------------------------
    PACCHETTO 2: TEMPLATE PRATICHE PRECOMPILATE
@@ -113,6 +135,8 @@ function normalizeText(s) {
   return String(s || '').toLowerCase().replace(/[^a-z0-9àèéìòù]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+let dupsSelectedIds = new Set();
+
 function findPotentialDuplicatesForDraft(draft, ignoreId) {
   const matches = [];
   const draftYear = draft.insDate ? draft.insDate.slice(0, 4) : String(new Date().getFullYear());
@@ -131,10 +155,8 @@ function findPotentialDuplicatesForDraft(draft, ignoreId) {
       reasons.push('Stesso Protocollo (' + t.prot + ')');
     }
     const tNorm = normalizeText(t.title);
-    if (draftTitleNorm.length >= 10 && tNorm.length >= 10) {
-      if (tNorm === draftTitleNorm || (draftTitleNorm.length >= 18 && (tNorm.includes(draftTitleNorm) || draftTitleNorm.includes(tNorm)))) {
-        reasons.push('Oggetto identico/simile');
-      }
+    if (draftTitleNorm.length >= 10 && tNorm === draftTitleNorm) {
+      reasons.push('Oggetto identico');
     }
     if (reasons.length > 0) matches.push({ task: t, reasons: reasons });
   });
@@ -161,7 +183,24 @@ function updateModalDuplicateWarning() {
   return dups;
 }
 
+function updateDupsBatchBar() {
+  const bar = document.getElementById('dups-batch-bar');
+  const cntEl = document.getElementById('dups-sel-count');
+  const delBtn = document.getElementById('btn-dups-delete-selected');
+  const selAll = document.getElementById('dups-select-all');
+  const allBoxes = Array.from(document.querySelectorAll('#dups-list-container .dup-row-chk:not(:disabled)'));
+  if (bar) bar.classList.toggle('hidden', allBoxes.length === 0);
+  if (cntEl) cntEl.textContent = dupsSelectedIds.size;
+  if (delBtn) delBtn.disabled = dupsSelectedIds.size === 0;
+  if (selAll) {
+    const allChecked = allBoxes.length > 0 && allBoxes.every(function(cb) { return dupsSelectedIds.has(cb.getAttribute('data-id')); });
+    selAll.checked = allChecked;
+    selAll.indeterminate = !allChecked && dupsSelectedIds.size > 0;
+  }
+}
+
 function openDuplicatesModal() {
+  dupsSelectedIds.clear();
   const groups = [], atoMap = {}, protMap = {}, titleMap = {};
   tasks.forEach(function(t) {
     const yr = getTaskYear(t), ato = String(t.ato || '').trim().toLowerCase();
@@ -186,22 +225,52 @@ function openDuplicatesModal() {
           const safeSec = sanitizeSection(t.sec);
           const safeId = escapeHtml(t.id);
           return '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:6px 8px; background:var(--panel); border-radius:6px; border:1px solid var(--border); font-size:0.8rem;">' +
+            '<input type="checkbox" class="dup-row-chk" data-id="' + safeId + '"' + (ed ? '' : ' disabled title="Sola lettura (altra sezione)"') + '>' +
             '<div style="min-width:0; flex:1;"><span class="code-badge">' + escapeHtml(t.code || '-') + '</span> <span class="sec-badge sec-' + safeSec + '">' + safeSec + '</span> <b>' + escapeHtml(t.title) + '</b> <small style="color:var(--muted);">[' + escapeHtml(t.status) + ']</small></div>' +
             '<div style="display:flex; gap:5px;"><button type="button" class="std-btn" data-dup-action="edit" data-id="' + safeId + '">' + (ed ? '✏️ Apri' : '👁️') + '</button>' + (ed ? '<button type="button" class="std-btn btn-danger" data-dup-action="delete" data-id="' + safeId + '">🗑</button>' : '') + '</div></div>';
         }).join('') + '</div>';
     }).join('');
   }
+  updateDupsBatchBar();
   document.getElementById('modal-dups').classList.remove('hidden');
 }
 
+function deleteSelectedDuplicates() {
+  const targets = tasks.filter(function(t) { return dupsSelectedIds.has(t.id) && canEditTask(t); });
+  if (!targets.length) return;
+  if (!confirm('Spostare nel Cestino ' + targets.length + ' pratiche duplicate selezionate?')) return;
+
+  const nowISO = new Date().toISOString();
+  const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
+  const deletedItems = [];
+  const deletedIdSet = new Set();
+  const bgLogs = [];
+
+  targets.forEach(function(t) {
+    const copy = Object.assign({}, t, { deleted: true, deletedBy: userLabel, deletedAt: nowISO });
+    deletedItems.push(copy);
+    deletedIdSet.add(copy.id);
+    bgLogs.push({ action: 'ELIMINATO', sec: copy.sec, target: '[' + (copy.code || '-') + '] ' + copy.title, details: 'Spostata nel Cestino (Controllo Duplicati)' });
+  });
+
+  tasks = tasks.filter(function(x) { return !deletedIdSet.has(x.id); });
+  deletedTasks = deletedItems.concat(deletedTasks);
+  populateYearLists();
+  render();
+  saveTasksBatch(deletedItems, tasks.concat(deletedTasks), false);
+  appendAuditLogsBatchInBackground(bgLogs);
+  showToast('🗑️ ' + deletedItems.length + ' duplicati spostati nel Cestino');
+  openDuplicatesModal();
+}
+
 /* -------------------------------------------------------------------------
-   MODALE TASK & CONTROLLO CONFLITTI
+   MODALE TASK
    ------------------------------------------------------------------------- */
 function updateCodePreviewForNewTask() {
   if (document.getElementById('t-id').value) return;
   const sec = document.getElementById('t-sec').value;
   const ins = document.getElementById('t-ins-date').value;
-  const preview = computeNextCodeFromList(tasks, sec, ins ? ins.slice(0, 4) : String(new Date().getFullYear()));
+  const preview = computeNextCodeFromList(tasks.concat(deletedTasks), sec, ins ? ins.slice(0, 4) : String(new Date().getFullYear()));
   document.getElementById('t-code-display').value = preview + ' (anteprima)';
   document.getElementById('modal-code-badge').textContent = preview;
 }
@@ -211,11 +280,14 @@ function updateCodePreviewForNewTask() {
    ------------------------------------------------------------------------- */
 let modalChecklist = [];
 const DEFAULT_CHECKLIST_PRESET = [
-  'Analisi documento',
-  'Parere Sezione',
-  'Coordinamento Uffici',
-  'Approvazione CR',
-  'Invio risposta'
+  'Email riunione preliminare',
+  'Dossier riunione preliminare',
+  'Richiesta obiettivi comunicativi',
+  'Dossier obiettivi comunicativi',
+  'Richiesta contributi',
+  'Dossier',
+  'Briefing',
+  'Flash card'
 ];
 
 function renderModalChecklist(editable) {
@@ -323,8 +395,6 @@ function openModal(id, templatePreset) {
   const isAdmin = currentUser && currentUser.role === 'admin';
   const curSecFilter = getActiveSectionFilter();
 
-  editingTaskLoadedUpdatedAt = t ? (t.updatedAt || null) : null;
-
   setModalTab('details');
 
   document.getElementById('modal-title').textContent = t
@@ -335,6 +405,8 @@ function openModal(id, templatePreset) {
   document.getElementById('btn-delete-in-modal').classList.toggle('hidden', !(t && editable));
   const dupBtn = document.getElementById('btn-duplicate-in-modal');
   if (dupBtn) dupBtn.classList.toggle('hidden', !t);
+  const schBtn = document.getElementById('btn-create-scheda-in-modal');
+  if (schBtn) schBtn.classList.toggle('hidden', !t);
 
   document.getElementById('t-id').value = t ? t.id : '';
   document.getElementById('t-code').value = t ? (t.code || '') : '';
@@ -365,7 +437,6 @@ function openModal(id, templatePreset) {
   document.getElementById('t-notes').value = t ? (t.notes || '') : '';
   document.getElementById('t-mid-done').checked = t ? Boolean(t.midDone) : false;
 
-  // Popolamento Checklist
   if (t) {
     modalChecklist = Array.isArray(t.checklist)
       ? t.checklist.map(function(c) { return { text: String(c.text || ''), done: Boolean(c.done) }; })
@@ -385,8 +456,16 @@ function openModal(id, templatePreset) {
     updateCodePreviewForNewTask();
   }
 
+  const secSelectEl = document.getElementById('t-sec');
+  if (secSelectEl && !isAdmin && currentUser) {
+    Array.from(secSelectEl.options).forEach(function(opt) {
+      opt.disabled = (opt.value !== currentUser.sec && opt.value !== 'Ufficio');
+    });
+  } else if (secSelectEl) {
+    Array.from(secSelectEl.options).forEach(function(opt) { opt.disabled = false; });
+  }
   ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes','t-mid-done'].forEach(function(fid) {
-    document.getElementById(fid).disabled = !editable || (fid === 't-sec' && !isAdmin);
+    document.getElementById(fid).disabled = !editable;
   });
 
   const auditBox = document.getElementById('t-audit-box');
@@ -401,12 +480,104 @@ function openModal(id, templatePreset) {
   }
 
   updateModalDuplicateWarning();
+  hideUnsavedBar();
+  modalInitialSnapshot = getModalFormSnapshot();
   document.getElementById('modal').classList.remove('hidden');
 }
 
+let modalInitialSnapshot = null;
+
+function getModalFormSnapshot() {
+  const ids = ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes'];
+  const snap = {};
+  ids.forEach(function(fid) {
+    const el = document.getElementById(fid);
+    snap[fid] = el ? el.value : '';
+  });
+  snap.midDone = Boolean(document.getElementById('t-mid-done') && document.getElementById('t-mid-done').checked);
+  snap.checklist = modalChecklist.map(function(c) { return { text: c.text, done: Boolean(c.done) }; });
+  return JSON.stringify(snap);
+}
+
+function isModalDirty() {
+  const saveBtn = document.getElementById('btn-save-task');
+  if (!saveBtn || saveBtn.classList.contains('hidden')) return false;
+  return modalInitialSnapshot !== null && getModalFormSnapshot() !== modalInitialSnapshot;
+}
+
+function hideUnsavedBar() {
+  const bar = document.getElementById('modal-unsaved-bar');
+  if (bar) bar.classList.add('hidden');
+}
+
+function requestCloseModal() {
+  if (isModalDirty()) {
+    const bar = document.getElementById('modal-unsaved-bar');
+    if (bar) {
+      bar.classList.remove('hidden');
+      bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+    return;
+  }
+  closeModal();
+}
+
 function closeModal() {
-  editingTaskLoadedUpdatedAt = null;
+  hideUnsavedBar();
+  modalInitialSnapshot = null;
   document.getElementById('modal').classList.add('hidden');
+}
+
+function createSchedaFromModalTask() {
+  const id = document.getElementById('t-id').value;
+  const orig = tasks.find(function(x) { return x.id === id; });
+  if (!orig) return;
+
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  const targetSec = isAdmin ? sanitizeSection(orig.sec) : sanitizeSection(currentUser ? currentUser.sec : 'NATO');
+
+  document.getElementById('t-id').value = '';
+  document.getElementById('t-code').value = '';
+  document.getElementById('modal-title').textContent = 'Nuova Scheda (derivata da ' + (orig.code || 'Pratica') + ')';
+  document.getElementById('modal-readonly-tag').classList.add('hidden');
+  document.getElementById('btn-save-task').classList.remove('hidden');
+  document.getElementById('btn-delete-in-modal').classList.add('hidden');
+  document.getElementById('btn-duplicate-in-modal').classList.add('hidden');
+  const schBtn = document.getElementById('btn-create-scheda-in-modal');
+  if (schBtn) schBtn.classList.add('hidden');
+  document.getElementById('t-audit-box').classList.add('hidden');
+
+  ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes','t-mid-done'].forEach(function(fid) {
+    document.getElementById(fid).disabled = (fid === 't-sec' && !isAdmin);
+  });
+
+  document.getElementById('t-sec').value = targetSec;
+  document.getElementById('t-tipo').value = 'Schede';
+  document.getElementById('t-title').value = orig.title || '';
+  document.getElementById('t-prio').value = orig.prio || 'Ordinario';
+  document.getElementById('t-class').value = orig.classif || 'Non Classificato';
+  document.getElementById('t-dest').value = normalizeApprover(orig.dest);
+  document.getElementById('t-ato').value = orig.ato || '';
+  document.getElementById('t-prot').value = '';
+  document.getElementById('t-pcn-out').value = '';
+  document.getElementById('t-pcn-in').value = '';
+  document.getElementById('t-date').value = '';
+  document.getElementById('t-time').value = '12:00';
+  document.getElementById('t-mid-done').checked = false;
+  document.getElementById('t-ins-date').value = toISODateLocal(new Date());
+  document.getElementById('t-status').value = 'In lavorazione';
+  document.getElementById('t-link').value = '';
+  document.getElementById('t-notes').value = 'Derivata da ' + (orig.code || orig.title);
+
+  modalChecklist = [];
+  renderModalChecklist(true);
+  setModalTab('details');
+  loadAndRenderTaskHistory(null);
+  updateCodePreviewForNewTask();
+  updateModalDuplicateWarning();
+  hideUnsavedBar();
+  modalInitialSnapshot = getModalFormSnapshot();
+  showToast('📄 Nuova Scheda pronta in bozza: imposta la scadenza e premi Salva');
 }
 
 function duplicateCurrentModalTask() {
@@ -417,7 +588,6 @@ function duplicateCurrentModalTask() {
   const isAdmin = currentUser && currentUser.role === 'admin';
   const targetSec = isAdmin ? sanitizeSection(orig.sec) : sanitizeSection(currentUser ? currentUser.sec : 'NATO');
 
-  editingTaskLoadedUpdatedAt = null;
   document.getElementById('t-id').value = '';
   document.getElementById('t-code').value = '';
   document.getElementById('modal-title').textContent = 'Nuova Pratica (Copia di ' + (orig.code || 'Pratica') + ')';
@@ -448,7 +618,7 @@ function duplicateCurrentModalTask() {
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
   document.getElementById('t-ins-date').value = toISODateLocal(new Date());
-  document.getElementById('t-status').value = 'Da iniziare';
+  document.getElementById('t-status').value = 'In lavorazione';
 
   modalChecklist = Array.isArray(orig.checklist)
     ? orig.checklist.map(function(c) { return { text: String(c.text || ''), done: false }; })
@@ -459,6 +629,8 @@ function duplicateCurrentModalTask() {
   loadAndRenderTaskHistory(null);
   updateCodePreviewForNewTask();
   updateModalDuplicateWarning();
+  hideUnsavedBar();
+  modalInitialSnapshot = getModalFormSnapshot();
   showToast('📋 Pratica duplicata in bozza: verifica i campi e premi Salva');
 }
 
@@ -467,7 +639,6 @@ function closeAllModals() {
     const el = document.getElementById(mid);
     if (el) el.classList.add('hidden');
   });
-  editingTaskLoadedUpdatedAt = null;
 }
 
 let toastTimerId = null;
@@ -517,22 +688,18 @@ async function openOrCopyLink(rawLink) {
     return;
   }
 
-  // 1. Link Web (SharePoint, Intranet, HTTPS/HTTP): apertura diretta isolata
   if (/^https?:\/\//i.test(link)) {
     window.open(link, '_blank', 'noopener,noreferrer');
     showToast('🌐 Link aperto in una nuova scheda');
     return;
   }
 
-  // Copia negli appunti il percorso originale (con fallback per file://)
   const copied = await copyTextReliable(link);
   const copySuffix = copied ? ' (percorso copiato)' : '';
 
-  // 2. Normalizzazione del percorso e codifica URI sicura per spazi/caratteri speciali
   const cleanPath = link.replace(/^file:\/\/\/?/i, '').replace(/\//g, '\\');
   const encodedFileUrl = encodeURI('file:///' + cleanPath.replace(/\\/g, '/')).replace(/#/g, '%23');
 
-  // 3. Documenti Microsoft Office: apertura diretta in app desktop
   if (/\.(docx?|docm)$/i.test(cleanPath)) {
     window.location.href = 'ms-word:ofe|u|' + encodedFileUrl;
     showToast('📝 Apertura in Microsoft Word...' + copySuffix);
@@ -549,46 +716,11 @@ async function openOrCopyLink(rawLink) {
     return;
   }
 
-  // 4. Cartelle o file generici Windows / LAN: copia affidabile o prompt selezionabile
   if (copied) {
     showToast('📋 Percorso copiato! Premi Win+R → Ctrl+V → Invio per aprirlo subito');
   } else {
     prompt('Copia manualmente questo percorso (Ctrl+C):', link);
   }
-}
-
-// Helper condiviso di verifica conflitto per salvataggi da modale, Kanban e Calendario
-async function verifyNoExternalConflict(taskId, expectedUpdatedAt, reopenOnCancel) {
-  if (!taskId || !expectedUpdatedAt) return true;
-  const res = await checkTaskConflict(taskId, expectedUpdatedAt);
-  if (!res.conflict) return true;
-
-  if (res.deleted) {
-    const overwriteDeleted = confirm(
-      '⚠️ Attenzione: questa pratica è stata ELIMINATA nel frattempo da un altro utente.\n\n' +
-      'Premi OK per salvarla di nuovo, oppure Annulla per ricaricare l\'archivio.'
-    );
-    if (!overwriteDeleted) {
-      await syncAllFromStorage(false, true);
-      if (reopenOnCancel) closeModal();
-      return false;
-    }
-    return true;
-  }
-
-  const who = res.diskTask.updatedBy || 'un altro utente';
-  const when = formatTimestamp(res.diskTask.updatedAt);
-  const overwrite = confirm(
-    '⚠️ Conflitto di modifica rilevato!\n\n' +
-    'Questa pratica è stata modificata nel frattempo da ' + who + ' il ' + when + '.\n\n' +
-    'Premi OK per SOVRASCRIVERE con le tue modifiche, oppure Annulla per ricaricare la versione aggiornata.'
-  );
-  if (!overwrite) {
-    await syncAllFromStorage(false, true);
-    if (reopenOnCancel) openModal(taskId);
-    return false;
-  }
-  return true;
 }
 
 function computeCompletedAt(oldTask, newStatus, nowISO) {
@@ -598,6 +730,9 @@ function computeCompletedAt(oldTask, newStatus, nowISO) {
   return nowISO;
 }
 
+/* -------------------------------------------------------------------------
+   SALVATAGGIO OTTIMISTICO (0ms UI + CODA ACCORPATA SMB IN BACKGROUND)
+   ------------------------------------------------------------------------- */
 async function saveTask() {
   const title = document.getElementById('t-title').value.trim();
   if (!title) { alert('Inserisci l\'Oggetto della pratica.'); return; }
@@ -608,12 +743,6 @@ async function saveTask() {
   const oldTask = existingId ? tasks.find(function(x) { return x.id === existingId; }) : null;
   if (oldTask && !canEditTask(oldTask)) { alert('Accesso negato.'); return; }
 
-  // 1. Controllo conflitti ottimistico su disco prima di salvare modifiche esistenti
-  if (oldTask) {
-    const proceed = await verifyNoExternalConflict(existingId, editingTaskLoadedUpdatedAt, true);
-    if (!proceed) return;
-  }
-
   const dups = updateModalDuplicateWarning();
   if (dups.length > 0 && !confirm('Possibile duplicato rilevato (' + (dups[0].task.code || '') + ' — ' + dups[0].reasons.join(', ') + ').\n\nVuoi salvare comunque?')) return;
 
@@ -622,10 +751,11 @@ async function saveTask() {
   const insDate = document.getElementById('t-ins-date').value || toISODateLocal(new Date());
   const id = existingId || ('TSK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5));
   const code = (oldTask && oldTask.code) ? oldTask.code : await generateSafeAutoCode(sec, insDate.slice(0, 4));
+  const statusVal = document.getElementById('t-status').value;
 
-  const cleanChecklist = modalChecklist
-    .map(function(c) { return { text: String(c.text || '').trim(), done: Boolean(c.done) }; })
-    .filter(function(c) { return c.text; });
+  const checklistClean = (typeof modalChecklist !== 'undefined' && Array.isArray(modalChecklist))
+    ? modalChecklist.map(function(c) { return { text: String(c.text || '').trim(), done: Boolean(c.done) }; }).filter(function(c) { return c.text; })
+    : (oldTask && Array.isArray(oldTask.checklist) ? oldTask.checklist : []);
 
   const item = {
     id: id, code: code, ato: document.getElementById('t-ato').value.trim(), sec: sec,
@@ -634,11 +764,12 @@ async function saveTask() {
     dest: document.getElementById('t-dest').value, insDate: insDate,
     pcnOut: document.getElementById('t-pcn-out').value, pcnIn: document.getElementById('t-pcn-in').value,
     date: document.getElementById('t-date').value, time: document.getElementById('t-time').value || '12:00',
-    status: document.getElementById('t-status').value, prot: document.getElementById('t-prot').value.trim(),
+    status: statusVal, prot: document.getElementById('t-prot').value.trim(),
     link: document.getElementById('t-link').value.trim(), notes: document.getElementById('t-notes').value.trim(),
+    checklist: checklistClean,
+    secChecks: (sec === 'Ufficio') ? Object.assign({ NATO: false, UE: false, ONU: false, FOI: false }, (oldTask && oldTask.secChecks) ? oldTask.secChecks : {}) : undefined,
     midDone: document.getElementById('t-mid-done').checked,
-    completedAt: computeCompletedAt(oldTask, document.getElementById('t-status').value, nowISO),
-    checklist: cleanChecklist,
+    completedAt: computeCompletedAt(oldTask, statusVal, nowISO),
     createdBy: oldTask ? (oldTask.createdBy || userLabel) : userLabel,
     createdAt: oldTask ? (oldTask.createdAt || nowISO) : nowISO,
     updatedBy: userLabel, updatedAt: nowISO
@@ -651,16 +782,14 @@ async function saveTask() {
     if (oldTask.dest !== item.dest) diffs.push('Approv.: ' + oldTask.dest + ' → ' + item.dest);
     if (oldTask.sec !== item.sec) diffs.push('Sezione: ' + oldTask.sec + ' → ' + item.sec);
     if (oldTask.title !== item.title) diffs.push('Oggetto modificato');
-
     const oldChk = Array.isArray(oldTask.checklist) ? oldTask.checklist : [];
-    const oldDone = oldChk.filter(function(x) { return Boolean(x && x.done); }).length;
-    const newDone = cleanChecklist.filter(function(x) { return Boolean(x && x.done); }).length;
-    if (oldChk.length !== cleanChecklist.length || oldDone !== newDone) {
-      diffs.push('Checklist: ' + oldDone + '/' + oldChk.length + ' → ' + newDone + '/' + cleanChecklist.length);
+    const oldDone = oldChk.filter(function(c) { return c && c.done; }).length;
+    const newDone = checklistClean.filter(function(c) { return c && c.done; }).length;
+    if (oldChk.length !== checklistClean.length || oldDone !== newDone) {
+      diffs.push('Checklist: ' + oldDone + '/' + oldChk.length + ' → ' + newDone + '/' + checklistClean.length);
     }
   }
 
-  // Prepara lista aggiornata senza ancora mutare `tasks` finché la scrittura su disco non riesce
   const nextTasks = tasks.slice();
   if (oldTask) {
     const idx = nextTasks.findIndex(function(x) { return x.id === id; });
@@ -670,25 +799,8 @@ async function saveTask() {
     nextTasks.push(item);
   }
 
-  isSavingTask = true;
-  try {
-    await saveSingleTask(item, nextTasks);
-    if (!oldTask) {
-      await ensureUniqueCodeOnDisk(item);
-    }
-    tasks = nextTasks;
-    try {
-      await appendAuditLog(oldTask ? 'MODIFICATO' : 'CREATO', item.sec, '[' + item.code + '] ' + item.title, oldTask ? (diffs.join(' | ') || 'Aggiornamento pratica') : ('Nuova pratica — ' + item.status));
-    } catch (err) {
-      console.warn('Errore scrittura log (non bloccante):', err);
-    }
-  } catch (err) {
-    alert('Errore durante il salvataggio nell\'archivio: ' + err.message + '\n\nI dati inseriti nel modulo non sono stati persi: verifica la connessione alla cartella di rete e riprova.');
-    return;
-  } finally {
-    isSavingTask = false;
-  }
-
+  // 1. Aggiorna subito stato in memoria e UI (0 ms di attesa!)
+  tasks = nextTasks;
   if (hideCompleted && isClosedStatus(item.status)) hideCompleted = false;
 
   const filterNotes = [];
@@ -706,20 +818,21 @@ async function saveTask() {
   populateYearLists();
   closeModal();
   render();
+
+  // 2. Accoda scrittura SMB (singola lettura + merge + singola scrittura) e Audit Log in background
+  queueSingleTaskSave(item, tasks.concat(deletedTasks), oldTask ? oldTask.sec : null);
+  const logAction = oldTask ? 'MODIFICATO' : 'CREATO';
+  const logDetails = oldTask ? (diffs.join(' | ') || 'Aggiornamento pratica') : ('Nuova pratica — ' + item.status);
+  appendAuditLogInBackground(logAction, item.sec, '[' + item.code + '] ' + item.title, logDetails);
 }
 
-async function deleteTaskById(id) {
+function deleteTaskById(id) {
   const t = tasks.find(function(x) { return x.id === id; });
   if (!t || !canEditTask(t)) { alert('Puoi eliminare solo le pratiche della tua sezione.'); return; }
-
-  // 1. Controllo conflitti preventivo
-  const proceed = await verifyNoExternalConflict(t.id, t.updatedAt, false);
-  if (!proceed) return;
-
   if (!confirm('Spostare nel Cestino la pratica ' + (t.code || '') + '? (L\'Amministratore potrà ripristinarla)')) return;
 
   try {
-    await softDeleteTaskById(id);
+    softDeleteTaskById(id);
   } catch (err) {
     alert('Errore spostamento nel Cestino: ' + err.message);
     return;
@@ -731,7 +844,10 @@ async function deleteTaskById(id) {
   render();
 }
 
-async function applyBatchStatus() {
+/* -------------------------------------------------------------------------
+   AZIONI BATCH IN TABELLA (UI ISTANTANEA + SCRITTURA ACCORPATA PER SEZIONE)
+   ------------------------------------------------------------------------- */
+function applyBatchStatus() {
   const selectEl = document.getElementById('batch-status-select');
   const newStatus = selectEl ? selectEl.value : '';
   if (!newStatus) { alert('Seleziona uno stato da applicare.'); return; }
@@ -741,38 +857,42 @@ async function applyBatchStatus() {
 
   if (!confirm('Aggiornare lo stato a "' + newStatus + '" per ' + targets.length + ' pratiche selezionate?')) return;
 
-  isSavingTask = true;
-  try {
-    const nowISO = new Date().toISOString();
-    const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
-    let nextTasks = tasks.slice();
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i];
-      const oldStatus = t.status;
-      const updated = Object.assign({}, t, {
-        status: newStatus,
-        completedAt: computeCompletedAt(t, newStatus, nowISO),
-        updatedBy: userLabel,
-        updatedAt: nowISO
-      });
-      nextTasks = nextTasks.map(function(x) { return x.id === t.id ? updated : x; });
-      await saveSingleTask(updated, nextTasks);
-      tasks = nextTasks;
-      try {
-        await appendAuditLog('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Stato (Batch): ' + oldStatus + ' → ' + newStatus);
-      } catch (e) {}
-    }
-  } finally {
-    isSavingTask = false;
-  }
+  const nowISO = new Date().toISOString();
+  const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
+  const updatedItems = [];
+  const bgLogs = [];
+  const updatedMap = new Map();
+
+  targets.forEach(function(t) {
+    const oldStatus = t.status;
+    const updated = Object.assign({}, t, {
+      status: newStatus,
+      completedAt: computeCompletedAt(t, newStatus, nowISO),
+      updatedBy: userLabel,
+      updatedAt: nowISO
+    });
+    updatedItems.push(updated);
+    updatedMap.set(t.id, updated);
+    bgLogs.push({
+      action: 'MODIFICATO',
+      sec: updated.sec,
+      target: '[' + (updated.code || '-') + '] ' + updated.title,
+      details: 'Stato (Batch): ' + oldStatus + ' → ' + newStatus
+    });
+  });
+
+  tasks = tasks.map(function(x) { return updatedMap.has(x.id) ? updatedMap.get(x.id) : x; });
   selectedTaskIds.clear();
   if (selectEl) selectEl.value = '';
   populateYearLists();
   render();
-  showToast('✓ Stato aggiornato su ' + targets.length + ' pratiche');
+  showToast('✓ Stato aggiornato su ' + updatedItems.length + ' pratiche');
+
+  saveTasksBatch(updatedItems, tasks.concat(deletedTasks), false);
+  appendAuditLogsBatchInBackground(bgLogs);
 }
 
-async function applyBatchDate() {
+function applyBatchDate() {
   const dateInput = document.getElementById('batch-date-input');
   const newDate = dateInput ? dateInput.value : '';
   if (!newDate) { alert('Seleziona una data di scadenza.'); return; }
@@ -782,67 +902,77 @@ async function applyBatchDate() {
 
   if (!confirm('Spostare la scadenza al ' + formatD(newDate) + ' per ' + targets.length + ' pratiche selezionate?')) return;
 
-  isSavingTask = true;
-  try {
-    const nowISO = new Date().toISOString();
-    const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
-    let nextTasks = tasks.slice();
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i];
-      const oldDate = t.date || '-';
-      const updated = Object.assign({}, t, {
-        date: newDate,
-        updatedBy: userLabel,
-        updatedAt: nowISO
-      });
-      nextTasks = nextTasks.map(function(x) { return x.id === t.id ? updated : x; });
-      await saveSingleTask(updated, nextTasks);
-      tasks = nextTasks;
-      try {
-        await appendAuditLog('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Scadenza (Batch): ' + oldDate + ' → ' + newDate);
-      } catch (e) {}
-    }
-  } finally {
-    isSavingTask = false;
-  }
+  const nowISO = new Date().toISOString();
+  const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
+  const updatedItems = [];
+  const bgLogs = [];
+  const updatedMap = new Map();
+
+  targets.forEach(function(t) {
+    const oldDate = t.date || '-';
+    const updated = Object.assign({}, t, {
+      date: newDate,
+      updatedBy: userLabel,
+      updatedAt: nowISO
+    });
+    updatedItems.push(updated);
+    updatedMap.set(t.id, updated);
+    bgLogs.push({
+      action: 'SPOSTATO',
+      sec: updated.sec,
+      target: '[' + (updated.code || '-') + '] ' + updated.title,
+      details: 'Scadenza (Batch): ' + oldDate + ' → ' + newDate
+    });
+  });
+
+  tasks = tasks.map(function(x) { return updatedMap.has(x.id) ? updatedMap.get(x.id) : x; });
   selectedTaskIds.clear();
   if (dateInput) dateInput.value = '';
   populateYearLists();
   render();
-  showToast('✓ Scadenza aggiornata su ' + targets.length + ' pratiche');
+  showToast('✓ Scadenza aggiornata su ' + updatedItems.length + ' pratiche');
+
+  saveTasksBatch(updatedItems, tasks.concat(deletedTasks), false);
+  appendAuditLogsBatchInBackground(bgLogs);
 }
 
-async function applyBatchSoftDelete() {
+function applyBatchSoftDelete() {
   const targets = tasks.filter(function(t) { return selectedTaskIds.has(t.id) && canEditTask(t); });
   if (!targets.length) { alert('Nessuna pratica modificabile selezionata.'); return; }
 
   if (!confirm('Spostare nel Cestino ' + targets.length + ' pratiche selezionate? (L\'Amministratore potrà ripristinarle)')) return;
 
-  isSavingTask = true;
-  try {
-    const nowISO = new Date().toISOString();
-    const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
-    for (let i = 0; i < targets.length; i++) {
-      const t = targets[i];
-      t.deleted = true;
-      t.deletedBy = userLabel;
-      t.deletedAt = nowISO;
-      tasks = tasks.filter(function(x) { return x.id !== t.id; });
-      deletedTasks.unshift(t);
-      await saveSingleTask(t, tasks.concat(deletedTasks));
-      try {
-        await appendAuditLog('ELIMINATO', t.sec, '[' + (t.code || '-') + '] ' + t.title, 'Spostata nel Cestino (Batch)');
-      } catch (err) {
-        console.warn('Errore log cestino batch:', err);
-      }
-    }
-  } finally {
-    isSavingTask = false;
-  }
+  const nowISO = new Date().toISOString();
+  const userLabel = currentUser ? (currentUser.name + ' (' + currentUser.sec + ')') : 'Utente';
+  const deletedItems = [];
+  const deletedIdSet = new Set();
+  const bgLogs = [];
+
+  targets.forEach(function(t) {
+    const copy = Object.assign({}, t, {
+      deleted: true,
+      deletedBy: userLabel,
+      deletedAt: nowISO
+    });
+    deletedItems.push(copy);
+    deletedIdSet.add(copy.id);
+    bgLogs.push({
+      action: 'ELIMINATO',
+      sec: copy.sec,
+      target: '[' + (copy.code || '-') + '] ' + copy.title,
+      details: 'Spostata nel Cestino (Batch)'
+    });
+  });
+
+  tasks = tasks.filter(function(x) { return !deletedIdSet.has(x.id); });
+  deletedTasks = deletedItems.concat(deletedTasks);
   selectedTaskIds.clear();
   populateYearLists();
   render();
-  showToast('🗑️ ' + targets.length + ' pratiche spostate nel Cestino');
+  showToast('🗑️ ' + deletedItems.length + ' pratiche spostate nel Cestino');
+
+  saveTasksBatch(deletedItems, tasks.concat(deletedTasks), false);
+  appendAuditLogsBatchInBackground(bgLogs);
 }
 
 /* -------------------------------------------------------------------------
@@ -870,7 +1000,6 @@ function renderLogTable() {
   }).join('') : '<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:20px;">Nessuna voce di log.</td></tr>';
 }
 
-// Protezione da CSV Formula Injection in Microsoft Excel
 function csvSafeCell(val) {
   let s = String(val === undefined || val === null ? '' : val);
   if (/^[=+\-@\t\r]/.test(s) && !/^-\d+(\.\d+)?$/.test(s)) {
@@ -947,7 +1076,7 @@ async function addAdminUser() {
   users.push(nextUser);
   try {
     await saveUsersToStorage();
-    await appendAuditLog('ADMIN', 'ADMIN', 'Utente: ' + name, 'Creato utente (' + role + ' — ' + sec + ')');
+    appendAuditLogInBackground('ADMIN', 'ADMIN', 'Utente: ' + name, 'Creato utente (' + role + ' — ' + sec + ')');
   } catch (err) {
     users = users.filter(function(x) { return x.id !== nextUser.id; });
     alert('Errore salvataggio utenti: ' + err.message);
@@ -980,7 +1109,6 @@ async function extractZipEntries(arrayBuffer) {
       if (method === 0) entries[name] = dec.decode(compData);
       else if (method === 8) {
         const ds = new DecompressionStream('deflate-raw');
-        // Lettura avviata in parallelo alla scrittura per evitare deadlock su fogli grandi
         const outPromise = new Response(ds.readable).arrayBuffer();
         const w = ds.writable.getWriter();
         await w.write(compData);
@@ -996,7 +1124,16 @@ async function extractZipEntries(arrayBuffer) {
 function colToIdx(colStr) { let n = 0; for (let i = 0; i < colStr.length; i++) n = n * 26 + (colStr.charCodeAt(i) - 64); return n - 1; }
 
 async function handleAdminExcelMigration(e) {
-  const file = e.target.files[0]; if (!file) return;
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+
+  const btnExcel = document.getElementById('btn-admin-import-excel');
+  const btnCsv = document.getElementById('btn-admin-import-csv');
+  if (btnExcel) btnExcel.disabled = true;
+  if (btnCsv) btnCsv.disabled = true;
+
+  showToast('⏳ Lettura file ' + file.name + ' in corso...');
+
   try {
     const entries = await extractZipEntries(await file.arrayBuffer());
     const parser = new DOMParser(), sharedStrings = [];
@@ -1008,6 +1145,7 @@ async function handleAdminExcelMigration(e) {
         sharedStrings.push(txt.trim());
       }
     }
+
     const extracted = [];
     Object.keys(entries).sort().forEach(function(k) {
       if (!k.startsWith('xl/worksheets/sheet')) return;
@@ -1027,40 +1165,88 @@ async function handleAdminExcelMigration(e) {
         const sec = String(vals[3] || '').toUpperCase().trim();
         if (VALID_SECTIONS.includes(sec) && vals[6] && String(vals[6]).toUpperCase() !== 'OGGETTO') {
           extracted.push({
-            ato: String(vals[0] || '').trim(), insDate: parseExcelDate(vals[1]), tipo: String(vals[2] || '').trim() || 'Appunto',
-            sec: sec, prio: String(vals[4] || '').trim() || 'Ordinario', classif: String(vals[5] || '').trim() || 'Non Classificato',
-            title: String(vals[6] || '').trim(), prot: String(vals[7] || '').trim() || '//',
-            pcnOut: parseExcelDate(vals[8]), pcnIn: parseExcelDate(vals[9]),
-            status: String(vals[10] || '').trim() || 'In lavorazione', dest: normalizeApprover(vals[11])
+            ato: String(vals[0] || '').trim(),
+            insDate: parseExcelDate(vals[1]),
+            tipo: String(vals[2] || '').trim() || 'Appunto',
+            sec: sec,
+            prio: String(vals[4] || '').trim() || 'Ordinario',
+            classif: String(vals[5] || '').trim() || 'Non Classificato',
+            title: String(vals[6] || '').trim(),
+            prot: String(vals[7] || '').trim() || '//',
+            pcnOut: parseExcelDate(vals[8]),
+            pcnIn: parseExcelDate(vals[9]),
+            status: String(vals[10] || '').trim() || 'In lavorazione',
+            dest: normalizeApprover(vals[11])
           });
         }
       }
     });
-    e.target.value = '';
-    if (!extracted.length) { alert('Nessuna riga valida trovata.'); return; }
-    let added = 0; const nowISO = new Date().toISOString(), uLabel = currentUser.name + ' (Migrazione Excel)';
-    isSavingTask = true;
-    try {
-      for (let i = 0; i < extracted.length; i++) {
-        const r = extracted[i];
-        if (!tasks.some(function(x) { return (r.ato && x.ato === r.ato && x.sec === r.sec) || (x.title.toLowerCase() === r.title.toLowerCase() && x.sec === r.sec); })) {
-          const item = Object.assign({
-            id: 'XL-' + Date.now() + '-' + i, code: computeNextCodeFromList(tasks, r.sec, r.insDate ? r.insDate.slice(0, 4) : String(new Date().getFullYear())),
-            date: '', time: '12:00', notes: '', link: '', midDone: false, createdBy: uLabel, createdAt: nowISO, updatedBy: uLabel, updatedAt: nowISO
-          }, r);
-          const nextList = tasks.concat([item]);
-          await saveSingleTask(item, nextList);
-          tasks = nextList;
-          added++;
-        }
-      }
-      await appendAuditLog('ADMIN', 'ADMIN', 'Migrazione Excel', 'Importate ' + added + ' pratiche da ' + file.name);
-    } finally {
-      isSavingTask = false;
+
+    if (!extracted.length) {
+      alert('Nessuna riga valida trovata nel file selezionato.');
+      return;
     }
-    populateYearLists(); render();
-    alert('Migrazione completata: importate ' + added + ' pratiche.');
-  } catch (err) { alert('Errore Excel: ' + err.message); }
+
+    const totalRows = extracted.length;
+    const nowISO = new Date().toISOString();
+    const uLabel = (currentUser ? currentUser.name : 'Admin') + ' (Migrazione Excel)';
+    const workingAll = tasks.concat(deletedTasks);
+    const newItems = [];
+
+    for (let i = 0; i < totalRows; i++) {
+      const r = extracted[i];
+      const isDuplicate = workingAll.some(function(x) {
+        return !x.deleted && (
+          (r.ato && x.ato === r.ato && x.sec === r.sec) ||
+          (x.title.toLowerCase() === r.title.toLowerCase() && x.sec === r.sec)
+        );
+      });
+      if (!isDuplicate) {
+        const item = Object.assign({
+          id: 'XL-' + Date.now() + '-' + i,
+          code: computeNextCodeFromList(workingAll, r.sec, r.insDate ? r.insDate.slice(0, 4) : String(new Date().getFullYear())),
+          date: '',
+          time: '12:00',
+          notes: '',
+          link: '',
+          checklist: [],
+          midDone: false,
+          completedAt: computeCompletedAt(null, r.status, nowISO),
+          createdBy: uLabel,
+          createdAt: nowISO,
+          updatedBy: uLabel,
+          updatedAt: nowISO
+        }, r);
+        workingAll.push(item);
+        newItems.push(item);
+      }
+    }
+
+    if (newItems.length > 0) {
+      showToast('⏳ Salvataggio rapido di ' + newItems.length + ' pratiche nei 4 file di sezione...');
+      isSavingTask = true;
+      try {
+        const nextTasks = tasks.concat(newItems);
+        await saveTasksBatch(newItems, nextTasks.concat(deletedTasks), true);
+        tasks = nextTasks;
+      } finally {
+        isSavingTask = false;
+      }
+      appendAuditLogInBackground('ADMIN', 'ADMIN', 'Migrazione Excel', 'Importate ' + newItems.length + ' pratiche da ' + file.name);
+    }
+
+    populateYearLists();
+    render();
+    showToast('✓ Migrazione Excel completata: ' + newItems.length + ' pratiche importate');
+    alert('Migrazione completata: importate ' + newItems.length + ' nuove pratiche (su ' + totalRows + ' righe lette).');
+  } catch (err) {
+    console.error('Errore importazione Excel:', err);
+    alert('Errore Excel: ' + err.message);
+  } finally {
+    e.target.value = '';
+    if (btnExcel) btnExcel.disabled = false;
+    if (btnCsv) btnCsv.disabled = false;
+  }
 }
 
 function parseCSV(text) {
@@ -1115,14 +1301,21 @@ function unguardCsvCell(val) {
 }
 
 async function handleAdminCsvImport(e) {
-  const file = e.target.files[0];
+  const file = e.target.files && e.target.files[0];
   if (!file) return;
+
+  const btnExcel = document.getElementById('btn-admin-import-excel');
+  const btnCsv = document.getElementById('btn-admin-import-csv');
+  if (btnExcel) btnExcel.disabled = true;
+  if (btnCsv) btnCsv.disabled = true;
+
+  showToast('⏳ Lettura file CSV ' + file.name + ' in corso...');
+
   try {
     const text = await file.text();
     const rows = parseCSV(text);
     if (rows.length < 2) {
       alert('Il file CSV selezionato è vuoto o non contiene dati.');
-      e.target.value = '';
       return;
     }
 
@@ -1139,90 +1332,104 @@ async function handleAdminCsvImport(e) {
     let updatedCount = 0;
     const nowISO = new Date().toISOString();
     const uLabel = (currentUser ? currentUser.name : 'Admin') + ' (Import CSV)';
+    const nextTasks = tasks.slice();
+    const workingAll = nextTasks.concat(deletedTasks);
+    const changedItems = [];
 
-    isSavingTask = true;
-    try {
-      for (let i = 1; i < rows.length; i++) {
-        const row = rows[i];
-        const title = getVal(row, 'title') || getVal(row, 'oggetto');
-        if (!title) continue;
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i];
+      const title = getVal(row, 'title') || getVal(row, 'oggetto');
+      if (!title) continue;
 
-        const sec = sanitizeSection(getVal(row, 'sec') || getVal(row, 'sezione') || 'NATO');
-        const insDate = normalizeDateInput(getVal(row, 'insdate') || getVal(row, 'inserimento')) || toISODateLocal(new Date());
-        let code = getVal(row, 'code') || getVal(row, 'codice');
-        if (!code) {
-          code = computeNextCodeFromList(tasks, sec, insDate ? insDate.slice(0, 4) : String(new Date().getFullYear()));
-        }
-
-        const midRaw = (getVal(row, 'middone') || '').toLowerCase();
-        const midDoneParsed = (midRaw === 'true' || midRaw === '1' || midRaw === 'si' || midRaw === 'sì');
-        const hasMidCol = colIndex['middone'] !== undefined;
-
-        const rowData = {
-          code: code,
-          ato: getVal(row, 'ato'),
-          insDate: insDate,
-          tipo: getVal(row, 'tipo') || getVal(row, 'tipologia') || 'Appunto',
-          sec: sec,
-          prio: getVal(row, 'prio') || getVal(row, 'priorità') || 'Ordinario',
-          classif: getVal(row, 'classif') || getVal(row, 'classifica') || 'Non Classificato',
-          title: title,
-          prot: getVal(row, 'prot') || getVal(row, 'protocollo') || '//',
-          pcnOut: normalizeDateInput(getVal(row, 'pcnout') || getVal(row, 'pcn out')),
-          pcnIn: normalizeDateInput(getVal(row, 'pcnin') || getVal(row, 'pcn in')),
-          status: getVal(row, 'status') || getVal(row, 'stato') || 'In lavorazione',
-          dest: normalizeApprover(getVal(row, 'dest') || getVal(row, 'approvatore')),
-          date: normalizeDateInput(getVal(row, 'date') || getVal(row, 'scadenza')),
-          time: getVal(row, 'time') || getVal(row, 'ora') || '12:00',
-          notes: getVal(row, 'notes') || getVal(row, 'note') || '',
-          link: getVal(row, 'link') || ''
-        };
-
-        const existingIndex = tasks.findIndex(function(x) {
-          return (x.code && x.code === code && x.sec === sec);
-        });
-
-        if (existingIndex >= 0) {
-          const existing = tasks[existingIndex];
-          const updatedItem = Object.assign({}, existing, rowData, {
-            midDone: hasMidCol ? midDoneParsed : Boolean(existing.midDone),
-            link: rowData.link || existing.link || '',
-            updatedBy: uLabel,
-            updatedAt: nowISO
-          });
-          const nextList = tasks.slice();
-          nextList[existingIndex] = updatedItem;
-          await saveSingleTask(updatedItem, nextList);
-          tasks = nextList;
-          updatedCount++;
-        } else {
-          const newId = 'TSK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + '-' + i;
-          const newItem = Object.assign({
-            id: newId,
-            midDone: midDoneParsed,
-            createdBy: getVal(row, 'createdby') || getVal(row, 'updatedby') || uLabel,
-            createdAt: getVal(row, 'createdat') || getVal(row, 'updatedat') || nowISO,
-            updatedBy: uLabel,
-            updatedAt: nowISO
-          }, rowData);
-          const nextList = tasks.concat([newItem]);
-          await saveSingleTask(newItem, nextList);
-          tasks = nextList;
-          addedCount++;
-        }
+      const sec = sanitizeSection(getVal(row, 'sec') || getVal(row, 'sezione') || 'NATO');
+      const insDate = normalizeDateInput(getVal(row, 'insdate') || getVal(row, 'inserimento')) || toISODateLocal(new Date());
+      let code = getVal(row, 'code') || getVal(row, 'codice');
+      if (!code) {
+        code = computeNextCodeFromList(workingAll, sec, insDate ? insDate.slice(0, 4) : String(new Date().getFullYear()));
       }
 
-      await appendAuditLog('ADMIN', 'ADMIN', 'Import CSV', 'Importate ' + addedCount + ' nuove pratiche, ' + updatedCount + ' aggiornate da ' + file.name);
-    } finally {
-      isSavingTask = false;
+      const midRaw = (getVal(row, 'middone') || '').toLowerCase();
+      const midDoneParsed = (midRaw === 'true' || midRaw === '1' || midRaw === 'si' || midRaw === 'sì');
+      const hasMidCol = colIndex['middone'] !== undefined;
+
+      const rowData = {
+        code: code,
+        ato: getVal(row, 'ato'),
+        insDate: insDate,
+        tipo: getVal(row, 'tipo') || getVal(row, 'tipologia') || 'Appunto',
+        sec: sec,
+        prio: getVal(row, 'prio') || getVal(row, 'priorità') || 'Ordinario',
+        classif: getVal(row, 'classif') || getVal(row, 'classifica') || 'Non Classificato',
+        title: title,
+        prot: getVal(row, 'prot') || getVal(row, 'protocollo') || '//',
+        pcnOut: normalizeDateInput(getVal(row, 'pcnout') || getVal(row, 'pcn out')),
+        pcnIn: normalizeDateInput(getVal(row, 'pcnin') || getVal(row, 'pcn in')),
+        status: getVal(row, 'status') || getVal(row, 'stato') || 'In lavorazione',
+        dest: normalizeApprover(getVal(row, 'dest') || getVal(row, 'approvatore')),
+        date: normalizeDateInput(getVal(row, 'date') || getVal(row, 'scadenza')),
+        time: getVal(row, 'time') || getVal(row, 'ora') || '12:00',
+        notes: getVal(row, 'notes') || getVal(row, 'note') || '',
+        link: getVal(row, 'link') || ''
+      };
+
+      const existingIndex = nextTasks.findIndex(function(x) {
+        return (x.code && x.code === code && x.sec === sec);
+      });
+
+      if (existingIndex >= 0) {
+        const existing = nextTasks[existingIndex];
+        const updatedItem = Object.assign({}, existing, rowData, {
+          midDone: hasMidCol ? midDoneParsed : Boolean(existing.midDone),
+          link: rowData.link || existing.link || '',
+          completedAt: computeCompletedAt(existing, rowData.status, nowISO),
+          updatedBy: uLabel,
+          updatedAt: nowISO
+        });
+        nextTasks[existingIndex] = updatedItem;
+        changedItems.push(updatedItem);
+        updatedCount++;
+      } else {
+        const newId = 'TSK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6) + '-' + i;
+        const newItem = Object.assign({
+          id: newId,
+          checklist: [],
+          midDone: midDoneParsed,
+          completedAt: computeCompletedAt(null, rowData.status, nowISO),
+          createdBy: getVal(row, 'createdby') || getVal(row, 'updatedby') || uLabel,
+          createdAt: getVal(row, 'createdat') || getVal(row, 'updatedat') || nowISO,
+          updatedBy: uLabel,
+          updatedAt: nowISO
+        }, rowData);
+        nextTasks.push(newItem);
+        workingAll.push(newItem);
+        changedItems.push(newItem);
+        addedCount++;
+      }
     }
 
-    e.target.value = '';
+    if (changedItems.length > 0) {
+      showToast('⏳ Salvataggio rapido di ' + changedItems.length + ' pratiche nei 4 file di sezione...');
+      isSavingTask = true;
+      try {
+        await saveTasksBatch(changedItems, nextTasks.concat(deletedTasks), true);
+        tasks = nextTasks;
+      } finally {
+        isSavingTask = false;
+      }
+      appendAuditLogInBackground('ADMIN', 'ADMIN', 'Import CSV', 'Importate ' + addedCount + ' nuove pratiche, ' + updatedCount + ' aggiornate da ' + file.name);
+    }
+
     populateYearLists();
     render();
+    showToast('✓ Importazione CSV completata (' + addedCount + ' nuove, ' + updatedCount + ' aggiornate)');
     alert('Importazione completata con successo!\n\n• ' + addedCount + ' nuove pratiche aggiunte\n• ' + updatedCount + ' pratiche aggiornate\n(File: ' + file.name + ')');
   } catch (err) {
+    console.error('Errore importazione CSV:', err);
     alert('Errore durante l\'importazione CSV: ' + err.message);
+  } finally {
+    e.target.value = '';
+    if (btnExcel) btnExcel.disabled = false;
+    if (btnCsv) btnCsv.disabled = false;
   }
 }
 
@@ -1299,7 +1506,7 @@ async function exportFullBackupJson() {
     await syncAllFromStorage(true, false);
     const snapshot = {
       app: 'OI_TASK_TRACKER',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       exportedBy: currentUser ? currentUser.name : 'Admin',
       tasks: tasks.concat(deletedTasks),
@@ -1321,10 +1528,7 @@ async function exportFullBackupJson() {
     document.body.removeChild(a);
     URL.revokeObjectURL(a.href);
 
-    try {
-      await appendAuditLog('ADMIN', 'ADMIN', 'Backup Completo', 'Esportato snapshot JSON (' + snapshot.tasks.length + ' pratiche, ' + snapshot.users.length + ' utenti)');
-    } catch (e) {}
-
+    appendAuditLogInBackground('ADMIN', 'ADMIN', 'Backup Completo', 'Esportato snapshot JSON (' + snapshot.tasks.length + ' pratiche, ' + snapshot.users.length + ' utenti)');
     showToast('Backup completo salvato: ' + fname);
   } catch (err) {
     alert('Errore generazione backup: ' + err.message);
@@ -1348,7 +1552,12 @@ async function handleRestoreBackupJson(e) {
       return;
     }
 
-    const taskCount = data.tasks.length;
+    const validTasks = data.tasks.filter(function(item) { return item && item.id; }).map(function(item) {
+      item.sec = sanitizeSection(item.sec);
+      item.dest = normalizeApprover(item.dest);
+      return item;
+    });
+    const taskCount = validTasks.length;
     const userCount = Array.isArray(data.users) ? data.users.length : 0;
     const logCount = Array.isArray(data.logs) ? data.logs.length : 0;
     const expDate = data.exportedAt ? formatTimestamp(data.exportedAt) : 'data sconosciuta';
@@ -1362,42 +1571,21 @@ async function handleRestoreBackupJson(e) {
 
     if (!confirm(msg)) return;
 
+    showToast('⏳ Ripristino rapido backup in corso (' + taskCount + ' pratiche)...');
+
     isSavingTask = true;
     try {
-      // 1. Ripristino utenti
       if (Array.isArray(data.users) && data.users.length > 0) {
         users = data.users;
         await saveUsersToStorage();
       }
-
-      // 2. Ripristino pratiche (attive e cestino)
-      for (let i = 0; i < data.tasks.length; i++) {
-        const item = data.tasks[i];
-        if (item && item.id) {
-          item.sec = sanitizeSection(item.sec);
-          item.dest = normalizeApprover(item.dest);
-          await saveSingleTask(item);
-        }
+      if (validTasks.length > 0) {
+        await saveTasksBatch(validTasks, validTasks, true);
       }
-
-      // 3. Ripristino registri di audit
       if (Array.isArray(data.logs) && data.logs.length > 0) {
-        if (storageMode === 'fs' && logsDirHandle) {
-          for (let j = 0; j < data.logs.length; j++) {
-            const entry = data.logs[j];
-            if (entry && entry.id) {
-              try { await writeJsonFile(logsDirHandle, entry.id + '.json', entry); } catch (e) {}
-            }
-          }
-        } else {
-          logs = data.logs;
-          try { localStorage.setItem(LOCAL_LOGS_KEY, JSON.stringify(logs)); } catch (e) {}
-        }
+        await restoreLogsToStorage(data.logs);
       }
-
-      try {
-        await appendAuditLog('ADMIN', 'ADMIN', 'Ripristino Backup', 'Ripristinato backup integrale del ' + expDate + ' (' + taskCount + ' pratiche)');
-      } catch (e) {}
+      appendAuditLogInBackground('ADMIN', 'ADMIN', 'Ripristino Backup', 'Ripristinato backup integrale del ' + expDate + ' (' + taskCount + ' pratiche)');
     } finally {
       isSavingTask = false;
     }
@@ -1406,6 +1594,7 @@ async function handleRestoreBackupJson(e) {
     renderAdminUsers();
     renderAdminTrash();
     render();
+    showToast('✓ Ripristino backup completato');
     alert('Ripristino completato con successo!');
   } catch (err) {
     alert('Errore durante il ripristino del backup: ' + err.message);
@@ -1419,9 +1608,7 @@ async function handleRestoreBackupJson(e) {
    ------------------------------------------------------------------------- */
 function openBriefingModal() {
   const secEl = document.getElementById('briefing-sec');
-  if (secEl) {
-    secEl.value = activeSecFilter || '';
-  }
+  if (secEl) secEl.value = activeSecFilter || '';
   renderBriefingPreview();
   const modal = document.getElementById('modal-briefing');
   if (modal) modal.classList.remove('hidden');
@@ -1479,28 +1666,29 @@ function initApp() {
   document.getElementById('btn-theme-toggle').addEventListener('click', toggleTheme);
   document.getElementById('btn-theme-auth').addEventListener('click', toggleTheme);
 
-  // Chiusura rapida modali con tasto ESC
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') {
-      const anyOpen = ['modal', 'modal-dups', 'modal-log', 'modal-admin', 'modal-briefing'].some(function(id) {
-        const el = document.getElementById(id);
-        return el && !el.classList.contains('hidden');
+      const taskModal = document.getElementById('modal');
+      if (taskModal && !taskModal.classList.contains('hidden')) {
+        requestCloseModal();
+        return;
+      }
+      ['modal-dups', 'modal-log', 'modal-admin', 'modal-briefing'].forEach(function(mid) {
+        const el = document.getElementById(mid);
+        if (el) el.classList.add('hidden');
       });
-      if (anyOpen) closeAllModals();
     }
   });
 
-  // Chiusura con clic su sfondo esterno (backdrop)
   document.querySelectorAll('.modal-backdrop').forEach(function(backdrop) {
     backdrop.addEventListener('click', function(e) {
       if (e.target === backdrop) {
-        if (backdrop.id === 'modal') closeModal();
+        if (backdrop.id === 'modal') requestCloseModal();
         else backdrop.classList.add('hidden');
       }
     });
   });
 
-  // Barra Laterale Unificata: Collassabile / Espandibile
   let savedRailExp = false;
   try { savedRailExp = localStorage.getItem(RAIL_STATE_KEY) === '1'; } catch (e) {}
   setRailExpanded(savedRailExp);
@@ -1515,7 +1703,6 @@ function initApp() {
     });
   }
 
-  // Popover Archivio per Anno
   const railYearBtn = document.getElementById('rail-btn-year');
   const popoverYears = document.getElementById('popover-years');
   if (railYearBtn && popoverYears) {
@@ -1548,7 +1735,7 @@ function initApp() {
       if (authInfo) {
         authInfo.innerHTML = '<b>Passo 1 — Collega l\'Archivio dell\'Ufficio</b><br>' +
           'Seleziona la <b>cartella condivisa sul server locale</b>: <code>' + escapeHtml(window.EXPECTED_DB_HINT) + '</code>.<br>' +
-          'Ogni pratica viene salvata come file indipendente con codice automatico (es. <code>N26-001</code>).';
+          'Archivio rapido a 4 sezioni con codice automatico (es. <code>N26-001</code>).';
       }
     }
   }
@@ -1568,7 +1755,6 @@ function initApp() {
     refreshQuickReconnect();
   });
 
-  // Navigazione viste (Topbar + Tool Rail)
   ['board', 'list', 'cal', 'stats'].forEach(function(v) {
     document.getElementById('btn-view-' + v).addEventListener('click', function() { setView(v); });
     document.getElementById('rail-' + v).addEventListener('click', function() { setView(v); });
@@ -1576,7 +1762,6 @@ function initApp() {
   document.getElementById('btn-grp-status').addEventListener('click', function() { setKanbanGroup('status'); });
   document.getElementById('btn-grp-sec').addEventListener('click', function() { setKanbanGroup('sec'); });
 
-  // Filtro Sezioni in Topbar (mantiene sincronizzato activeSecFilter)
   const fSec = document.getElementById('f-sec');
   if (fSec) {
     fSec.addEventListener('change', function() {
@@ -1599,7 +1784,6 @@ function initApp() {
 
   document.getElementById('btn-new-task').addEventListener('click', function() { openModal(null); });
 
-  // Dropdown Template Precompilati
   const popTplList = document.getElementById('popover-template-list');
   if (popTplList) {
     popTplList.innerHTML = TASK_TEMPLATES.map(function(tpl) {
@@ -1628,18 +1812,14 @@ function initApp() {
     });
   }
 
-  // Chiusura al click esterno per popover template
   document.addEventListener('click', function(e) {
     const popTpl = document.getElementById('popover-templates');
     if (popTpl && !popTpl.classList.contains('hidden')) {
-      if (!e.target.closest('#tpl-dropdown-wrap')) {
-        popTpl.classList.add('hidden');
-      }
+      if (!e.target.closest('#tpl-dropdown-wrap')) popTpl.classList.add('hidden');
     }
   });
   document.getElementById('btn-sync-now').addEventListener('click', function() { syncAllFromStorage(false, true); });
 
-  // Filtri Rapidi 1-clic (Mia Sez., Attesa PCN, Verifica -7gg)
   const btnQfMySec = document.getElementById('btn-qf-mysec');
   if (btnQfMySec) {
     btnQfMySec.addEventListener('click', function() {
@@ -1664,7 +1844,6 @@ function initApp() {
     });
   }
 
-  // Punto di Situazione (Word / Outlook / Stampa)
   const btnOpenBriefing = document.getElementById('btn-open-briefing');
   if (btnOpenBriefing) btnOpenBriefing.addEventListener('click', openBriefingModal);
   const btnOpenBriefingStats = document.getElementById('btn-open-briefing-stats');
@@ -1682,6 +1861,24 @@ function initApp() {
   const briefingIncDoneEl = document.getElementById('briefing-inc-done');
   if (briefingIncDoneEl) briefingIncDoneEl.addEventListener('change', renderBriefingPreview);
 
+  const briefingSortBtns = document.querySelectorAll('#briefing-sort-group .bsort[data-bsort]');
+  briefingSortBtns.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      briefingSortKey = btn.getAttribute('data-bsort');
+      briefingSortBtns.forEach(function(b) { b.classList.toggle('active', b === btn); });
+      renderBriefingPreview();
+    });
+  });
+  const briefingSortDirBtn = document.getElementById('briefing-sort-dir');
+  if (briefingSortDirBtn) {
+    briefingSortDirBtn.addEventListener('click', function() {
+      briefingSortDir = briefingSortDir === 1 ? -1 : 1;
+      briefingSortDirBtn.textContent = briefingSortDir === 1 ? '↑ ASC' : '↓ DESC';
+      briefingSortDirBtn.setAttribute('data-dir', briefingSortDir === 1 ? 'asc' : 'desc');
+      renderBriefingPreview();
+    });
+  }
+
   document.getElementById('btn-open-log').addEventListener('click', openLogModal);
   document.getElementById('btn-close-log').addEventListener('click', function() { document.getElementById('modal-log').classList.add('hidden'); });
   document.getElementById('btn-export-log-csv').addEventListener('click', exportLogCSV);
@@ -1696,11 +1893,11 @@ function initApp() {
   document.getElementById('stats-year').addEventListener('change', renderStats);
   document.getElementById('stats-sec').addEventListener('change', renderStats);
 
-  document.getElementById('dups-list-container').addEventListener('click', async function(e) {
+  document.getElementById('dups-list-container').addEventListener('click', function(e) {
     const btn = e.target.closest('[data-dup-action]'); if (!btn) return;
     const act = btn.getAttribute('data-dup-action'), id = btn.getAttribute('data-id');
     if (act === 'edit') { document.getElementById('modal-dups').classList.add('hidden'); openModal(id); }
-    else if (act === 'delete') { await deleteTaskById(id); openDuplicatesModal(); }
+    else if (act === 'delete') { deleteTaskById(id); openDuplicatesModal(); }
   });
 
   ['t-sec', 't-ins-date'].forEach(function(fid) {
@@ -1720,7 +1917,6 @@ function initApp() {
   document.getElementById('excel-file').addEventListener('change', handleAdminExcelMigration);
   document.getElementById('btn-export-csv').addEventListener('click', exportTasksCSV);
 
-  // Backup Completo & Ripristino Integrale JSON
   const btnBackupJson = document.getElementById('btn-admin-backup-json');
   if (btnBackupJson) btnBackupJson.addEventListener('click', exportFullBackupJson);
   const btnRestoreJson = document.getElementById('btn-admin-restore-json');
@@ -1730,7 +1926,6 @@ function initApp() {
   const fileRestoreJson = document.getElementById('backup-json-file');
   if (fileRestoreJson) fileRestoreJson.addEventListener('change', handleRestoreBackupJson);
 
-  // Cestino Pratiche Eliminate (Admin): Ripristina / Elimina definitivamente / Svuota > 30gg
   const trashTbody = document.getElementById('admin-trash-tbody');
   if (trashTbody) {
     trashTbody.addEventListener('click', async function(e) {
@@ -1743,7 +1938,7 @@ function initApp() {
 
       if (act === 'restore') {
         try {
-          await restoreTaskFromTrash(id);
+          restoreTaskFromTrash(id);
           populateYearLists();
           renderAdminTrash();
           render();
@@ -1752,7 +1947,7 @@ function initApp() {
           alert('Errore ripristino pratica: ' + err.message);
         }
       } else if (act === 'purge') {
-        if (!confirm('ATTENZIONE: Eliminare DEFINITIVAMENTE la pratica ' + (t.code || '') + '?\n\nQuesta operazione cancella il file da disco e NON può essere annullata.')) return;
+        if (!confirm('ATTENZIONE: Eliminare DEFINITIVAMENTE la pratica ' + (t.code || '') + '?\n\nQuesta operazione cancella definitivamente i dati e NON può essere annullata.')) return;
         try {
           await purgeTaskPermanently(id);
           renderAdminTrash();
@@ -1779,7 +1974,7 @@ function initApp() {
         return;
       }
 
-      if (!confirm('ATTENZIONE: Eliminare definitivamente ' + count + ' pratiche presenti nel Cestino da oltre 30 giorni?\n\nI rispettivi file verranno cancellati dal disco.')) return;
+      if (!confirm('ATTENZIONE: Eliminare definitivamente ' + count + ' pratiche presenti nel Cestino da oltre 30 giorni?')) return;
 
       try {
         const purged = await purgeExpiredTrash(30);
@@ -1802,7 +1997,7 @@ function initApp() {
         u.pin = p.trim();
         try {
           await saveUsersToStorage();
-          await appendAuditLog('ADMIN', 'ADMIN', 'Utente: ' + u.name, 'PIN aggiornato');
+          appendAuditLogInBackground('ADMIN', 'ADMIN', 'Utente: ' + u.name, 'PIN aggiornato');
           renderAdminUsers();
         } catch (err) {
           u.pin = oldPin;
@@ -1815,7 +2010,7 @@ function initApp() {
         users = users.filter(function(x) { return x.id !== uid; });
         try {
           await saveUsersToStorage();
-          await appendAuditLog('ADMIN', 'ADMIN', 'Utente: ' + u.name, 'Utente rimosso');
+          appendAuditLogInBackground('ADMIN', 'ADMIN', 'Utente: ' + u.name, 'Utente rimosso');
           renderAdminUsers();
         } catch (err) {
           users = prevUsers;
@@ -1825,7 +2020,6 @@ function initApp() {
     }
   });
 
-  // Tab e Checklist nella Modale Task
   const modalTaskTabs = document.getElementById('modal-task-tabs');
   if (modalTaskTabs) {
     modalTaskTabs.addEventListener('click', function(e) {
@@ -1842,7 +2036,7 @@ function initApp() {
   if (btnChkLoadStd) {
     btnChkLoadStd.addEventListener('click', function() {
       if (modalChecklist.length > 0) {
-        if (!confirm('Aggiungere i 5 passaggi standard alla checklist attuale?')) return;
+        if (!confirm('Aggiungere gli 8 passaggi standard alla checklist attuale?')) return;
         DEFAULT_CHECKLIST_PRESET.forEach(function(txt) {
           if (!modalChecklist.some(function(c) { return c.text === txt; })) {
             modalChecklist.push({ text: txt, done: false });
@@ -1906,7 +2100,37 @@ function initApp() {
     });
   }
 
-  document.getElementById('btn-cancel-modal').addEventListener('click', closeModal);
+  document.getElementById('btn-cancel-modal').addEventListener('click', requestCloseModal);
+  document.getElementById('btn-unsaved-save').addEventListener('click', saveTask);
+  document.getElementById('btn-unsaved-discard').addEventListener('click', closeModal);
+  document.getElementById('btn-unsaved-cancel').addEventListener('click', hideUnsavedBar);
+  document.getElementById('btn-create-scheda-in-modal').addEventListener('click', createSchedaFromModalTask);
+  document.getElementById('dups-list-container').addEventListener('change', function(e) {
+    const chk = e.target.closest('.dup-row-chk');
+    if (!chk) return;
+    const id = chk.getAttribute('data-id');
+    if (chk.checked) dupsSelectedIds.add(id);
+    else dupsSelectedIds.delete(id);
+    updateDupsBatchBar();
+  });
+  document.getElementById('dups-select-all').addEventListener('change', function() {
+    const allBoxes = document.querySelectorAll('#dups-list-container .dup-row-chk:not(:disabled)');
+    allBoxes.forEach(function(cb) {
+      cb.checked = this.checked;
+      const id = cb.getAttribute('data-id');
+      if (this.checked) dupsSelectedIds.add(id);
+      else dupsSelectedIds.delete(id);
+    }, this);
+    updateDupsBatchBar();
+  });
+  document.getElementById('btn-dups-delete-selected').addEventListener('click', deleteSelectedDuplicates);
+  document.getElementById('view-board').addEventListener('click', function(e) {
+    const btn = e.target.closest('#btn-toggle-done-order');
+    if (!btn) return;
+    e.stopPropagation();
+    completedSortOrder = (completedSortOrder === 'desc') ? 'asc' : 'desc';
+    render();
+  });
   document.getElementById('btn-save-task').addEventListener('click', saveTask);
   document.getElementById('btn-delete-in-modal').addEventListener('click', function() {
     const id = document.getElementById('t-id').value;
@@ -1965,7 +2189,6 @@ function initApp() {
   document.getElementById('btn-cal-month').addEventListener('click', function() { calMode = 'month'; document.getElementById('btn-cal-month').classList.add('btn-active'); document.getElementById('btn-cal-week').classList.remove('btn-active'); render(); });
   document.getElementById('btn-cal-week').addEventListener('click', function() { calMode = 'week'; document.getElementById('btn-cal-week').classList.add('btn-active'); document.getElementById('btn-cal-month').classList.remove('btn-active'); render(); });
 
-  // Debounce 150ms sulla ricerca testuale
   let searchDebounceTimer = null;
   document.getElementById('f-search').addEventListener('input', function() {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
@@ -1981,7 +2204,6 @@ function initApp() {
     render();
   });
 
-  // Ordinamento tabella bidirezionale (clic ripetuto inverte ASC/DESC)
   document.querySelectorAll('th.sortable').forEach(function(th) {
     th.addEventListener('click', function() {
       const sortEl = document.getElementById('f-sort');
@@ -1996,15 +2218,13 @@ function initApp() {
     });
   });
 
-  // Gruppi di stati per evitare declassamenti accidentali nella stessa colonna Kanban
   const KANBAN_STATUS_GROUPS = {
-    'Da iniziare': ['Da iniziare'],
-    'In lavorazione': ['In lavorazione'],
-    'In verifica intermedia': ['In verifica intermedia', 'Pronto per consegna'],
-    'Completato': ['Completato', 'Annullato']
+    'In lavorazione': ['In lavorazione', 'Coord. int.', 'Coord. area SCa', 'Coord. extra SCa'],
+    'In approv. CaSez': ['In approv. CaSez', 'In approv. VCU', 'In approv. CU', 'In approv. VCR', 'In approv. CR', 'In approv. SCaSMD', 'In approv. CaSMD', 'In approv. UG'],
+    'Completata': ['Completata', 'Completato', 'Annullata', 'Annullato']
   };
 
-  // Drag & Drop su Kanban (Per Stato e, per Admin, Per Sezione)
+  // Drag & Drop su Kanban (UI istantanea + coda accorpata SMB)
   const boardEl = document.getElementById('view-board');
   boardEl.addEventListener('dragstart', function(e) {
     const card = e.target.closest('.k-card[data-task-id]');
@@ -2026,7 +2246,7 @@ function initApp() {
     const col = e.target.closest('.k-col[data-k-drop-status], .k-col[data-k-drop-sec]');
     if (col && !col.contains(e.relatedTarget)) col.classList.remove('drag-over');
   });
-  boardEl.addEventListener('drop', async function(e) {
+  boardEl.addEventListener('drop', function(e) {
     const col = e.target.closest('.k-col[data-k-drop-status], .k-col[data-k-drop-sec]');
     boardEl.querySelectorAll('.k-col.drag-over').forEach(function(x) { x.classList.remove('drag-over'); });
     if (!col) return;
@@ -2038,14 +2258,13 @@ function initApp() {
     const newStatus = col.getAttribute('data-k-drop-status');
     const newSec = col.getAttribute('data-k-drop-sec');
 
-    // Drop in modalità "Per Stato"
     if (newStatus) {
+      if (newStatus === '__AUTO_DUE__') {
+        showToast('⏰ La colonna "In scadenza (<48h)" è automatica: modifica la data di scadenza nella pratica');
+        return;
+      }
       const group = KANBAN_STATUS_GROUPS[newStatus] || [newStatus];
-      // Non modificare se la pratica appartiene già alla colonna di destinazione
       if (group.includes(t.status)) return;
-
-      const proceed = await verifyNoExternalConflict(t.id, t.updatedAt, false);
-      if (!proceed) return;
 
       const oldStatus = t.status;
       const nowISO = new Date().toISOString();
@@ -2055,37 +2274,20 @@ function initApp() {
         updatedBy: currentUser.name + ' (' + currentUser.sec + ')',
         updatedAt: nowISO
       });
-      const nextTasks = tasks.map(function(x) { return x.id === id ? updated : x; });
-      isSavingTask = true;
-      try {
-        await saveSingleTask(updated, nextTasks);
-        tasks = nextTasks;
-        try {
-          await appendAuditLog('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Kanban Stato: ' + oldStatus + ' → ' + newStatus);
-        } catch (err) {
-          console.warn('Errore scrittura log (non bloccante):', err);
-        }
-      } catch (err) {
-        alert('Errore aggiornamento stato su archivio di rete: ' + err.message);
-        return;
-      } finally {
-        isSavingTask = false;
-      }
+      tasks = tasks.map(function(x) { return x.id === id ? updated : x; });
       if (hideCompleted && isClosedStatus(newStatus)) {
         showToast('✓ Pratica ' + (updated.code || '') + ' spostata in Completati (nascosta dal filtro Completati)');
       }
       render();
+      queueSingleTaskSave(updated, tasks.concat(deletedTasks));
+      appendAuditLogInBackground('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Kanban Stato: ' + oldStatus + ' → ' + newStatus);
       return;
     }
 
-    // Drop in modalità "Per Sezione" (solo Admin)
     if (newSec && currentUser && currentUser.role === 'admin') {
       const safeSec = sanitizeSection(newSec);
       if (t.sec === safeSec) return;
       if (!confirm('Spostare la pratica ' + (t.code || '') + ' dalla sezione ' + t.sec + ' alla sezione ' + safeSec + '?')) return;
-
-      const proceed = await verifyNoExternalConflict(t.id, t.updatedAt, false);
-      if (!proceed) return;
 
       const oldSec = t.sec;
       const updated = Object.assign({}, t, {
@@ -2093,26 +2295,15 @@ function initApp() {
         updatedBy: currentUser.name + ' (' + currentUser.sec + ')',
         updatedAt: new Date().toISOString()
       });
-      const nextTasks = tasks.map(function(x) { return x.id === id ? updated : x; });
-      isSavingTask = true;
-      try {
-        await saveSingleTask(updated, nextTasks);
-        tasks = nextTasks;
-        try {
-          await appendAuditLog('SPOSTATO', safeSec, '[' + (updated.code || '-') + '] ' + updated.title, 'Sezione: ' + oldSec + ' → ' + safeSec);
-        } catch (err) {}
-      } catch (err) {
-        alert('Errore cambio sezione su archivio di rete: ' + err.message);
-        return;
-      } finally {
-        isSavingTask = false;
-      }
+      tasks = tasks.map(function(x) { return x.id === id ? updated : x; });
       showToast('✓ Pratica ' + (updated.code || '') + ' spostata in ' + safeSec);
       render();
+      queueSingleTaskSave(updated, tasks.concat(deletedTasks), oldSec);
+      appendAuditLogInBackground('SPOSTATO', safeSec, '[' + (updated.code || '-') + '] ' + updated.title, 'Sezione: ' + oldSec + ' → ' + safeSec);
     }
   });
 
-  // Drag & Drop su Calendario con supporto navigazione sicura tra periodi/mesi
+  // Drag & Drop su Calendario (UI istantanea + coda accorpata SMB)
   let calNavHoverTimer = null;
   function bindCalNavDrag(btnEl, direction) {
     if (!btnEl) return;
@@ -2142,7 +2333,7 @@ function initApp() {
       }
       btnEl.classList.remove('drag-nav-active');
     });
-    btnEl.addEventListener('drop', async function(e) {
+    btnEl.addEventListener('drop', function(e) {
       if (calNavHoverTimer) {
         clearTimeout(calNavHoverTimer);
         calNavHoverTimer = null;
@@ -2157,9 +2348,6 @@ function initApp() {
       if (stash) stash.innerHTML = '';
       const t = tasks.find(function(x) { return x.id === id; });
       if (!t || !canEditTask(t)) return;
-
-      const proceed = await verifyNoExternalConflict(t.id, t.updatedAt, false);
-      if (!proceed) return;
 
       const curParts = (t.date || t.pcnIn || toISODateLocal(new Date())).split('-');
       const baseY = parseInt(curParts[0], 10);
@@ -2178,26 +2366,15 @@ function initApp() {
         updatedBy: currentUser.name + ' (' + currentUser.sec + ')',
         updatedAt: new Date().toISOString()
       });
-      const nextTasks = tasks.map(function(x) { return x.id === id ? updated : x; });
-      isSavingTask = true;
-      try {
-        await saveSingleTask(updated, nextTasks);
-        tasks = nextTasks;
-        try {
-          await appendAuditLog('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario nav: ' + oldStr + ' → ' + updated.date + ' ' + (updated.time || '12:00'));
-        } catch (err) {}
-      } catch (err) {
-        alert('Errore spostamento pratica su archivio di rete: ' + err.message);
-        return;
-      } finally {
-        isSavingTask = false;
-      }
+      tasks = tasks.map(function(x) { return x.id === id ? updated : x; });
       calDate = new Date(dObj.getFullYear(), dObj.getMonth(), (calMode === 'week' ? dObj.getDate() : 1));
       if (activeYearFilter && !matchesYearFilter(updated, activeYearFilter)) {
         activeYearFilter = '';
       }
       populateYearLists();
       render();
+      queueSingleTaskSave(updated, tasks.concat(deletedTasks));
+      appendAuditLogInBackground('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario nav: ' + oldStr + ' → ' + updated.date + ' ' + (updated.time || '12:00'));
     });
   }
 
@@ -2224,7 +2401,7 @@ function initApp() {
     const dz = e.target.closest('[data-drop-date]');
     if (dz && !dz.contains(e.relatedTarget)) dz.classList.remove('drag-over');
   });
-  calGrid.addEventListener('drop', async function(e) {
+  calGrid.addEventListener('drop', function(e) {
     const dz = e.target.closest('.slot-box[data-drop-date]') || e.target.closest('[data-drop-date]');
     calGrid.querySelectorAll('.drag-over').forEach(function(x) { x.classList.remove('drag-over'); });
     if (!dz) return;
@@ -2239,9 +2416,6 @@ function initApp() {
     const targetDate = dz.getAttribute('data-drop-date'), targetTime = dz.getAttribute('data-drop-time');
     if (!t || !canEditTask(t) || !targetDate) return;
 
-    const proceed = await verifyNoExternalConflict(t.id, t.updatedAt, false);
-    if (!proceed) return;
-
     const oldStr = (t.date || '-') + ' ' + (t.time || '12:00');
     const newTime = targetTime || t.time || '12:00';
     const updated = Object.assign({}, t, {
@@ -2250,25 +2424,8 @@ function initApp() {
       updatedBy: currentUser.name + ' (' + currentUser.sec + ')',
       updatedAt: new Date().toISOString()
     });
-    const nextTasks = tasks.map(function(x) { return x.id === id ? updated : x; });
+    tasks = tasks.map(function(x) { return x.id === id ? updated : x; });
 
-    isSavingTask = true;
-    try {
-      await saveSingleTask(updated, nextTasks);
-      tasks = nextTasks;
-      try {
-        await appendAuditLog('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario: ' + oldStr + ' → ' + updated.date + ' ' + updated.time);
-      } catch (err) {
-        console.warn('Errore scrittura log (non bloccante):', err);
-      }
-    } catch (err) {
-      alert('Errore salvataggio data calendario su archivio di rete: ' + err.message);
-      return;
-    } finally {
-      isSavingTask = false;
-    }
-
-    // Auto-navigazione se il giorno rilasciato appartiene a un altro mese
     const dp = targetDate.split('-');
     if (dp.length === 3) {
       const dropY = parseInt(dp[0], 10), dropM = parseInt(dp[1], 10) - 1;
@@ -2281,6 +2438,8 @@ function initApp() {
     }
     populateYearLists();
     render();
+    queueSingleTaskSave(updated, tasks.concat(deletedTasks));
+    appendAuditLogInBackground('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario: ' + oldStr + ' → ' + updated.date + ' ' + updated.time);
   });
 
   window.addEventListener('dragend', function() {
@@ -2296,7 +2455,7 @@ function initApp() {
   });
 
   // Click delegato su main
-  document.getElementById('app-main').addEventListener('click', async function(e) {
+  document.getElementById('app-main').addEventListener('click', function(e) {
     const target = e.target.closest('[data-action]'); if (!target) return;
     const action = target.getAttribute('data-action'), id = target.getAttribute('data-id');
     const t = tasks.find(function(x) { return x.id === id; }); if (!t) return;
@@ -2304,38 +2463,41 @@ function initApp() {
       openModal(id);
     } else if (action === 'delete') {
       e.stopPropagation();
-      await deleteTaskById(id);
+      deleteTaskById(id);
     } else if (action === 'mid-ok') {
       e.stopPropagation();
       if (!canEditTask(t)) return;
-      const proceed = await verifyNoExternalConflict(t.id, t.updatedAt, false);
-      if (!proceed) return;
       const updated = Object.assign({}, t, {
         midDone: true,
         updatedBy: currentUser.name + ' (' + currentUser.sec + ')',
         updatedAt: new Date().toISOString()
       });
-      const nextTasks = tasks.map(function(x) { return x.id === id ? updated : x; });
-      isSavingTask = true;
-      try {
-        await saveSingleTask(updated, nextTasks);
-        tasks = nextTasks;
-        try {
-          await appendAuditLog('VERIFICA', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Verifica intermedia (-7gg) effettuata');
-        } catch (err) {
-          console.warn('Errore scrittura log (non bloccante):', err);
-        }
-      } catch (err) {
-        alert('Errore aggiornamento verifica intermedia: ' + err.message);
-        return;
-      } finally {
-        isSavingTask = false;
-      }
+      tasks = tasks.map(function(x) { return x.id === id ? updated : x; });
       showToast('✓ Verifica intermedia confermata per ' + (updated.code || ''));
       render();
+      queueSingleTaskSave(updated, tasks.concat(deletedTasks));
+      appendAuditLogInBackground('VERIFICA', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Verifica intermedia (-7gg) effettuata');
     } else if (action === 'open-link') {
       e.stopPropagation();
       openOrCopyLink(t.link);
+    } else if (action === 'toggle-ufficio-sec') {
+      e.stopPropagation();
+      if (!canEditTask(t)) return;
+      const checkSec = target.getAttribute('data-check-sec');
+      if (!BASE_SECTIONS.includes(checkSec)) return;
+      const prevChecks = Object.assign({ NATO: false, UE: false, ONU: false, FOI: false }, t.secChecks || {});
+      prevChecks[checkSec] = !prevChecks[checkSec];
+      const updated = Object.assign({}, t, {
+        secChecks: prevChecks,
+        updatedBy: currentUser.name + ' (' + currentUser.sec + ')',
+        updatedAt: new Date().toISOString()
+      });
+      tasks = tasks.map(function(x) { return x.id === id ? updated : x; });
+      const doneCnt = BASE_SECTIONS.filter(function(s) { return Boolean(prevChecks[s]); }).length;
+      showToast((prevChecks[checkSec] ? '✓ Contributo ' : '↺ Rimosso contributo ') + checkSec + ' (' + doneCnt + '/4)');
+      render();
+      queueSingleTaskSave(updated, tasks.concat(deletedTasks));
+      appendAuditLogInBackground('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Contributo ' + checkSec + ': ' + (prevChecks[checkSec] ? 'Consegnato' : 'Da consegnare') + ' (' + doneCnt + '/4)');
     }
   });
 
