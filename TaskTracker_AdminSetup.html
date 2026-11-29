@@ -796,109 +796,121 @@
       <button type="button" id="btn-close-admin" class="std-btn" title="Chiudi (ESC)">Chiudi</button>
     </div>
 
-    <div style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:10px;">
-      <div style="font-weight:700; font-size:0.86rem; color:var(--accent-text);">➕ Aggiungi Nuovo Utente</div>
-      <div class="form-row-4">
-        <div class="form-group">
-          <label>Nome / Grado e Cognome</label>
-          <input type="text" id="adm-name" placeholder="Es. Luongo">
-        </div>
-        <div class="form-group">
-          <label>Sezione di Competenza</label>
-          <select id="adm-sec">
-            <option value="NATO">NATO</option>
-            <option value="UE">UE</option>
-            <option value="ONU">ONU</option>
-            <option value="FOI">FOI</option>
-            <option value="TUTTE">TUTTE (Solo Admin)</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>Ruolo</label>
-          <select id="adm-role">
-            <option value="user">Utente Sezione</option>
-            <option value="admin">Amministratore (Tutto)</option>
-          </select>
-        </div>
-        <div class="form-group">
-          <label>PIN Accesso</label>
-          <input type="text" id="adm-pin" placeholder="Es. 1234" value="1234">
-        </div>
-        <button type="button" id="btn-adm-add-user" class="std-btn btn-primary" style="height:34px;">Crea Utente</button>
-      </div>
+    <div class="modal-tabs" id="modal-admin-tabs">
+      <button type="button" class="modal-tab-btn active" data-atab="users">👥 Utenti &amp; Permessi (<span id="admin-users-count">0</span>)</button>
+      <button type="button" class="modal-tab-btn" data-atab="trash">🗑️ Cestino (<span id="admin-trash-tab-count">0</span>)</button>
+      <button type="button" class="modal-tab-btn" data-atab="backup">💾 Backup &amp; Importazione</button>
     </div>
 
-    <div style="overflow-y:auto; max-height:28vh; border:1px solid var(--border); border-radius:8px;">
-      <table>
-        <thead>
-          <tr>
-            <th>Utente</th>
-            <th>Sezione</th>
-            <th>Ruolo / Permessi</th>
-            <th>PIN</th>
-            <th>Azioni</th>
-          </tr>
-        </thead>
-        <tbody id="admin-users-tbody"></tbody>
-      </table>
-    </div>
-
-    <!-- SEZIONE CESTINO PRATICHE (SOFT DELETE) -->
-    <div id="admin-trash-section" style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:10px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <div>
-          <h4 style="font-size:0.92rem; margin:0; display:flex; align-items:center; gap:6px;">
-            🗑️ Cestino Pratiche Eliminate (<span id="admin-trash-count">0</span>)
-          </h4>
-          <div style="font-size:0.75rem; color:var(--muted);">Le pratiche eliminate rimangono nel Cestino e possono essere ripristinate solo dall'Amministratore.</div>
+    <div id="admin-pane-users" style="display:flex; flex-direction:column; gap:12px;">
+      <div class="admin-add-card">
+        <div style="font-weight:700; font-size:0.9rem; color:var(--accent-text);">➕ Aggiungi Nuovo Utente</div>
+        <div class="form-row-4">
+          <div class="form-group">
+            <label for="adm-name">Nome / Grado e Cognome *</label>
+            <input type="text" id="adm-name" placeholder="Es. Luongo">
+          </div>
+          <div class="form-group">
+            <label for="adm-sec">Sezione di Competenza</label>
+            <select id="adm-sec">
+              <option value="NATO">NATO</option>
+              <option value="UE">UE</option>
+              <option value="ONU">ONU</option>
+              <option value="FOI">FOI</option>
+              <option value="TUTTE">TUTTE (Solo Admin)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="adm-role">Ruolo</label>
+            <select id="adm-role">
+              <option value="user">Utente Sezione</option>
+              <option value="admin">Amministratore (Tutto)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="adm-pin">PIN Accesso *</label>
+            <input type="text" id="adm-pin" placeholder="Es. 1234" value="1234">
+          </div>
+          <button type="button" id="btn-adm-add-user" class="std-btn btn-primary" style="height:36px; padding:0 16px;">+ Crea Utente</button>
         </div>
-        <button type="button" id="btn-purge-old-trash" class="std-btn btn-danger" style="font-size:0.78rem; padding:5px 10px;">
-          🧹 Svuota &gt; 30 giorni
-        </button>
       </div>
-      <div style="max-height:28vh; overflow-y:auto; border:1px solid var(--border); border-radius:6px; background:var(--surface);">
-        <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+
+      <div style="overflow-y:auto; max-height:46vh; border:1px solid var(--border); border-radius:8px;">
+        <table>
           <thead>
-            <tr style="background:var(--surface-sub); border-bottom:1px solid var(--border); text-align:left;">
-              <th style="padding:6px 8px;">Codice</th>
-              <th style="padding:6px 8px;">Sez.</th>
-              <th style="padding:6px 8px;">Oggetto</th>
-              <th style="padding:6px 8px;">Eliminata da / Data</th>
-              <th style="padding:6px 8px; text-align:right;">Azioni</th>
+            <tr>
+              <th>Utente</th>
+              <th>Sezione</th>
+              <th>Ruolo / Permessi</th>
+              <th>PIN</th>
+              <th>Azioni</th>
             </tr>
           </thead>
-          <tbody id="admin-trash-tbody"></tbody>
+          <tbody id="admin-users-tbody"></tbody>
         </table>
       </div>
     </div>
 
-    <!-- SEZIONE BACKUP & RIPRISTINO COMPLETO JSON -->
-    <div id="admin-backup-section" style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px;">
-      <h4 style="font-size:0.92rem; margin:0;">💾 Backup &amp; Ripristino Integrale Database (JSON)</h4>
-      <div style="font-size:0.75rem; color:var(--muted);">
-        Salva uno snapshot completo (pratiche attive, cestino, utenti e cronologia) oppure ripristina un backup precedente.
-      </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" id="btn-admin-backup-json" class="std-btn btn-primary" style="font-size:0.82rem;">
-          💾 Scarica Backup Completo (.json)
-        </button>
-        <button type="button" id="btn-admin-restore-json" class="std-btn btn-admin" style="font-size:0.82rem;">
-          ♻️ Ripristina da Backup (.json)
-        </button>
-        <input type="file" id="backup-json-file" accept=".json" class="hidden">
+    <div id="admin-pane-trash" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+      <!-- SEZIONE CESTINO PRATICHE (SOFT DELETE) -->
+      <div id="admin-trash-section" style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <h4 style="font-size:0.92rem; margin:0; display:flex; align-items:center; gap:6px;">
+              🗑️ Cestino Pratiche Eliminate (<span id="admin-trash-count">0</span>)
+            </h4>
+            <div style="font-size:0.75rem; color:var(--muted);">Le pratiche eliminate rimangono nel Cestino e possono essere ripristinate solo dall'Amministratore.</div>
+          </div>
+          <button type="button" id="btn-purge-old-trash" class="std-btn btn-danger" style="font-size:0.78rem; padding:5px 10px;">
+            🧹 Svuota &gt; 30 giorni
+          </button>
+        </div>
+        <div style="max-height:50vh; overflow-y:auto; border:1px solid var(--border); border-radius:6px; background:var(--surface);">
+          <table style="width:100%; border-collapse:collapse; font-size:0.8rem;">
+            <thead>
+              <tr style="background:var(--surface-sub); border-bottom:1px solid var(--border); text-align:left;">
+                <th style="padding:6px 8px;">Codice</th>
+                <th style="padding:6px 8px;">Sez.</th>
+                <th style="padding:6px 8px;">Oggetto</th>
+                <th style="padding:6px 8px;">Eliminata da / Data</th>
+                <th style="padding:6px 8px; text-align:right;">Azioni</th>
+              </tr>
+            </thead>
+            <tbody id="admin-trash-tbody"></tbody>
+          </table>
+        </div>
       </div>
     </div>
 
-    <div style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-      <div style="font-size:0.8rem; color:var(--muted);">
-        <b style="color:var(--text);">Importazione Dati &amp; Backup</b><br>
-        Importa le pratiche da un file <b>CSV di backup</b> (<code>export_task_OI_*.csv</code>) oppure dal vecchio file Excel (<code>.xlsm</code>).
+    <div id="admin-pane-backup" class="hidden" style="display:flex; flex-direction:column; gap:12px;">
+      <!-- SEZIONE BACKUP & RIPRISTINO COMPLETO JSON -->
+      <div id="admin-backup-section" style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:8px;">
+        <h4 style="font-size:0.92rem; margin:0;">💾 Backup &amp; Ripristino Integrale Database (JSON)</h4>
+        <div style="font-size:0.75rem; color:var(--muted);">
+          Salva uno snapshot completo (pratiche attive, cestino, utenti e cronologia) oppure ripristina un backup precedente.
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btn-admin-backup-json" class="std-btn btn-primary" style="font-size:0.82rem;">
+            💾 Scarica Backup Completo (.json)
+          </button>
+          <button type="button" id="btn-admin-restore-json" class="std-btn btn-admin" style="font-size:0.82rem;">
+            ♻️ Ripristina da Backup (.json)
+          </button>
+          <input type="file" id="backup-json-file" accept=".json" class="hidden">
+        </div>
       </div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button type="button" id="btn-admin-import-csv" class="std-btn btn-excel">📥 Importa Backup CSV</button>
-        <input type="file" id="csv-file" accept=".csv" class="hidden">
-        <button type="button" id="btn-admin-import-excel" class="std-btn btn-excel">📊 Importa Vecchio Excel (.xlsm)</button>
-        <input type="file" id="excel-file" accept=".xlsm,.xlsx" class="hidden">
+
+      <div style="background:var(--surface-sub); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div style="font-size:0.8rem; color:var(--muted);">
+          <b style="color:var(--text);">Importazione Dati &amp; Backup</b><br>
+          Importa le pratiche da un file <b>CSV di backup</b> (<code>export_task_OI_*.csv</code>) oppure dal vecchio file Excel (<code>.xlsm</code>).
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btn-admin-import-csv" class="std-btn btn-excel">📥 Importa Backup CSV</button>
+          <input type="file" id="csv-file" accept=".csv" class="hidden">
+          <button type="button" id="btn-admin-import-excel" class="std-btn btn-excel">📊 Importa Vecchio Excel (.xlsm)</button>
+          <input type="file" id="excel-file" accept=".xlsm,.xlsx" class="hidden">
+        </div>
       </div>
     </div>
   </div>

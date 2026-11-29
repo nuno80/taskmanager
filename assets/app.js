@@ -1049,8 +1049,19 @@ function syncAdminRoleAndSection() {
   }
 }
 
+function setAdminTab(tabName) {
+  document.querySelectorAll('#modal-admin-tabs .modal-tab-btn').forEach(function(btn) {
+    btn.classList.toggle('active', btn.getAttribute('data-atab') === tabName);
+  });
+  ['users', 'trash', 'backup'].forEach(function(k) {
+    const pane = document.getElementById('admin-pane-' + k);
+    if (pane) pane.classList.toggle('hidden', k !== tabName);
+  });
+}
+
 function openAdminModal() {
   if (!currentUser || currentUser.role !== 'admin') return;
+  setAdminTab('users');
   syncAdminRoleAndSection();
   renderAdminUsers();
   renderAdminTrash();
@@ -1058,6 +1069,8 @@ function openAdminModal() {
 }
 
 function renderAdminUsers() {
+  const uCntEl = document.getElementById('admin-users-count');
+  if (uCntEl) uCntEl.textContent = users.length;
   document.getElementById('admin-users-tbody').innerHTML = users.map(function(u) {
     const isSelf = currentUser && u.id === currentUser.id;
     const safeUid = escapeHtml(u.id);
@@ -1464,6 +1477,8 @@ async function refreshQuickReconnect() {
 function renderAdminTrash() {
   const cntEl = document.getElementById('admin-trash-count');
   if (cntEl) cntEl.textContent = deletedTasks.length;
+  const tabCntEl = document.getElementById('admin-trash-tab-count');
+  if (tabCntEl) tabCntEl.textContent = deletedTasks.length;
 
   const tbody = document.getElementById('admin-trash-tbody');
   if (!tbody) return;
@@ -1940,6 +1955,13 @@ function initApp() {
 
   document.getElementById('btn-open-admin').addEventListener('click', openAdminModal);
   document.getElementById('btn-close-admin').addEventListener('click', function() { document.getElementById('modal-admin').classList.add('hidden'); });
+  const adminTabsEl = document.getElementById('modal-admin-tabs');
+  if (adminTabsEl) {
+    adminTabsEl.addEventListener('click', function(e) {
+      const btn = e.target.closest('.modal-tab-btn[data-atab]');
+      if (btn) setAdminTab(btn.getAttribute('data-atab'));
+    });
+  }
   document.getElementById('adm-role').addEventListener('change', syncAdminRoleAndSection);
   document.getElementById('btn-adm-add-user').addEventListener('click', addAdminUser);
   document.getElementById('btn-admin-import-csv').addEventListener('click', function() { document.getElementById('csv-file').click(); });

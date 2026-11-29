@@ -833,10 +833,16 @@ tr:hover { background: var(--table-hover); }
 
 .modal-backdrop { position: fixed; inset: 0; background: var(--modal-backdrop); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
 .modal { background: var(--panel); border: 1px solid var(--border-strong); border-radius: 12px; width: 100%; max-width: 720px; padding: 20px; display: flex; flex-direction: column; gap: 11px; max-height: 94vh; overflow-y: auto; box-shadow: 0 24px 60px rgba(0,0,0,0.3); }
+.modal > * { flex-shrink: 0; }
 .modal.modal-wide { max-width: 980px; }
 .form-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .form-row-4 { display: grid; grid-template-columns: 1.5fr 1fr 1fr 0.8fr auto; gap: 8px; align-items: end; }
+@media (max-width: 720px) { .form-row-4 { grid-template-columns: 1fr 1fr; } }
+.admin-add-card { background: var(--surface-sub); border: 1.5px solid var(--blue-btn); border-left: 4px solid var(--blue-btn); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.admin-add-card label { color: var(--text-soft); font-weight: 700; }
+.admin-add-card input, .admin-add-card select { background: var(--panel); border: 1.5px solid var(--border-strong); color: var(--text); }
+.admin-add-card input:focus, .admin-add-card select:focus { outline: none; border-color: var(--blue-btn); box-shadow: 0 0 0 3px rgba(37, 137, 245, 0.16); }
 .form-group { display: flex; flex-direction: column; gap: 4px; font-size: 0.81rem; }
 .form-group label { color: var(--muted); font-weight: 600; }
 .modal-highlight-box { background: var(--surface-sub); padding: 11px; border-radius: 8px; border: 1px solid var(--blue-btn); }
