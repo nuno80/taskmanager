@@ -1891,6 +1891,14 @@ function initApp() {
   document.getElementById('btn-close-dups').addEventListener('click', function() { document.getElementById('modal-dups').classList.add('hidden'); });
   document.getElementById('btn-print-stats').addEventListener('click', function() { window.print(); });
   document.getElementById('stats-year').addEventListener('change', renderStats);
+  document.getElementById('stats-period').addEventListener('change', function() {
+    const isCustom = this.value === 'CUSTOM';
+    document.getElementById('stats-custom-dates').classList.toggle('hidden', !isCustom);
+    document.getElementById('stats-year').disabled = isCustom;
+    renderStats();
+  });
+  document.getElementById('stats-from').addEventListener('change', renderStats);
+  document.getElementById('stats-to').addEventListener('change', renderStats);
   document.getElementById('stats-sec').addEventListener('change', renderStats);
   document.getElementById('stats-tipo').addEventListener('change', renderStats);
 

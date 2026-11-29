@@ -806,16 +806,96 @@ function renderCalendar(list) {
 /* -------------------------------------------------------------------------
    STATISTICHE & GRAFICI
    ------------------------------------------------------------------------- */
-function renderStats() {
-  const selYear = document.getElementById('stats-year').value;
-  const selSec  = document.getElementById('stats-sec').value;
-  const selTipo = document.getElementById('stats-tipo') ? document.getElementById('stats-tipo').value : '';
-  const subset = tasks.filter(function(t) {
-    if (selYear && !matchesYearFilter(t, selYear)) return false;
-    if (selSec && t.sec !== selSec) return false;
-    if (selTipo && (t.tipo || 'Altro') !== selTipo) return false;
+function getStatsRefDate(t, yearStr) {
+  if (yearStr && t.date && t.date.startsWith(yearStr)) return t.date;
+  return t.insDate || t.date || (t.createdAt ? t.createdAt.slice(0, 10) : '');
+}
+
+function getStatsSubset(yearStr, periodVal, fromStr, toStr, secVal, tipoVal) {
+  const f = (fromStr && toStr && fromStr > toStr) ? toStr : fromStr;
+  const e = (fromStr && toStr && fromStr > toStr) ? fromStr : toStr;
+  const qRanges = { Q1: [1, 3], Q2: [4, 6], Q3: [7, 9], Q4: [10, 12] };
+
+  return tasks.filter(function(t) {
+    if (secVal && t.sec !== secVal) return false;
+    if (tipoVal && (t.tipo || 'Altro') !== tipoVal) return false;
+
+    const refDate = getStatsRefDate(t, periodVal === 'CUSTOM' ? '' : yearStr);
+    if (periodVal === 'CUSTOM') {
+      if (f || e) {
+        if (!refDate || refDate.length < 10) return false;
+        const d10 = refDate.slice(0, 10);
+        if (f && d10 < f) return false;
+        if (e && d10 > e) return false;
+      }
+      return true;
+    }
+
+    if (yearStr && !matchesYearFilter(t, yearStr)) return false;
+    if (!periodVal) return true;
+    if (!refDate || refDate.length < 7) return false;
+
+    const m = parseInt(refDate.slice(5, 7), 10);
+    if (qRanges[periodVal]) {
+      return m >= qRanges[periodVal][0] && m <= qRanges[periodVal][1];
+    }
+    if (periodVal.startsWith('M')) {
+      return m === parseInt(periodVal.slice(1), 10);
+    }
     return true;
   });
+}
+
+function getPrevPeriodSpec(yearStr, periodVal, fromStr, toStr) {
+  if (periodVal === 'CUSTOM') {
+    if (!fromStr || !toStr) return null;
+    const f = fromStr > toStr ? toStr : fromStr;
+    const e = fromStr > toStr ? fromStr : toStr;
+    const d1 = new Date(f + 'T00:00:00'), d2 = new Date(e + 'T00:00:00');
+    if (isNaN(d1.getTime()) || isNaN(d2.getTime())) return null;
+    const spanDays = Math.round((d2 - d1) / 86400000) + 1;
+    const pEnd = new Date(d1.getTime() - 86400000);
+    const pStart = new Date(pEnd.getTime() - (spanDays - 1) * 86400000);
+    return { year: '', period: 'CUSTOM', from: toISODateLocal(pStart), to: toISODateLocal(pEnd), label: 'prec. (' + spanDays + ' gg)' };
+  }
+  if (!yearStr || !/^\d{4}$/.test(yearStr)) return null;
+  const yNum = parseInt(yearStr, 10);
+  if (!periodVal) return { year: String(yNum - 1), period: '', from: '', to: '', label: String(yNum - 1) };
+  if (/^Q[1-4]$/.test(periodVal)) {
+    const q = parseInt(periodVal.slice(1), 10);
+    const py = q === 1 ? String(yNum - 1) : yearStr;
+    const pq = 'Q' + (q === 1 ? 4 : q - 1);
+    return { year: py, period: pq, from: '', to: '', label: pq + ' ' + py };
+  }
+  if (/^M\d{2}$/.test(periodVal)) {
+    const m = parseInt(periodVal.slice(1), 10);
+    const py = m === 1 ? String(yNum - 1) : yearStr;
+    const pm = 'M' + String(m === 1 ? 12 : m - 1).padStart(2, '0');
+    return { year: py, period: pm, from: '', to: '', label: pm.slice(1) + '/' + py };
+  }
+  return null;
+}
+
+function formatStatsScopeLabel(yearStr, periodVal, fromStr, toStr) {
+  if (periodVal === 'CUSTOM') {
+    if (fromStr || toStr) return (fromStr ? formatD(fromStr) : '…') + ' → ' + (toStr ? formatD(toStr) : '…');
+    return 'Intervallo personalizzato';
+  }
+  const yLbl = yearStr ? ('Anno ' + yearStr) : 'Tutti gli anni';
+  return periodVal ? (yLbl + ' • ' + periodVal) : yLbl;
+}
+
+function renderStats() {
+  const selYear   = document.getElementById('stats-year').value;
+  const selPeriod = document.getElementById('stats-period') ? document.getElementById('stats-period').value : '';
+  const selFrom   = document.getElementById('stats-from') ? document.getElementById('stats-from').value : '';
+  const selTo     = document.getElementById('stats-to') ? document.getElementById('stats-to').value : '';
+  const selSec    = document.getElementById('stats-sec').value;
+  const selTipo   = document.getElementById('stats-tipo') ? document.getElementById('stats-tipo').value : '';
+
+  const subset = getStatsSubset(selYear, selPeriod, selFrom, selTo, selSec, selTipo);
+  const prevSpec = getPrevPeriodSpec(selYear, selPeriod, selFrom, selTo);
+  const prevSubset = prevSpec ? getStatsSubset(prevSpec.year, prevSpec.period, prevSpec.from, prevSpec.to, selSec, selTipo) : null;
 
   const total = subset.length;
   const done = subset.filter(function(t) { return String(t.status || '').toLowerCase().startsWith('completat'); }).length;
@@ -826,9 +906,30 @@ function renderStats() {
   let critCount = 0;
   subset.forEach(function(t) { const c = evaluateTask(t).code; if (c === 'EXP' || c === '24H' || c === '48H') critCount++; });
 
+  let deltaHtml = '';
+  let prevDoneSub = '';
+  if (prevSubset) {
+    const pTot = prevSubset.length;
+    if (pTot === 0) {
+      deltaHtml = '<br><span style="color:var(--muted);">vs ' + escapeHtml(prevSpec.label) + ': 0</span>';
+    } else {
+      const diffPct = Math.round(((total - pTot) / pTot) * 100);
+      const col = diffPct > 0 ? '#2563eb' : (diffPct < 0 ? '#dc2626' : 'var(--muted)');
+      deltaHtml = '<br><span style="color:' + col + '; font-weight:600;">' + (diffPct >= 0 ? '+' : '') + diffPct + '% vs ' + escapeHtml(prevSpec.label) + ' (' + pTot + ')</span>';
+    }
+    const pDone = prevSubset.filter(function(t) { return String(t.status || '').toLowerCase().startsWith('completat'); }).length;
+    const pCanc = prevSubset.filter(function(t) { return String(t.status || '').toLowerCase().startsWith('annullat'); }).length;
+    const pValid = pTot - pCanc;
+    if (pValid > 0) {
+      prevDoneSub = ' • prec.: ' + pDone + ' (' + Math.round((pDone / pValid) * 100) + '%)';
+    }
+  }
+
+  const scopeText = formatStatsScopeLabel(selYear, selPeriod, selFrom, selTo) + (selSec ? ' • ' + selSec : ' • Ufficio OI') + (selTipo ? ' • ' + selTipo : '');
+
   document.getElementById('stats-kpis').innerHTML =
-    '<div class="kpi-card"><div class="kpi-label">Totale Pratiche</div><div class="kpi-val">' + total + '</div><div class="kpi-sub">' + (selYear ? 'Anno ' + escapeHtml(selYear) : 'Tutti gli anni') + (selSec ? ' • ' + escapeHtml(selSec) : ' • Ufficio OI') + (selTipo ? ' • ' + escapeHtml(selTipo) : '') + '</div></div>' +
-    '<div class="kpi-card" style="border-top-color:#22c55e;"><div class="kpi-label">Tasso Completamento</div><div class="kpi-val" style="color:#16a34a;">' + compPct + '%</div><div class="kpi-sub">' + done + ' completate su ' + validBase + ' valide (' + canc + ' ann.)</div></div>' +
+    '<div class="kpi-card"><div class="kpi-label">Totale Pratiche</div><div class="kpi-val">' + total + '</div><div class="kpi-sub">' + escapeHtml(scopeText) + deltaHtml + '</div></div>' +
+    '<div class="kpi-card" style="border-top-color:#22c55e;"><div class="kpi-label">Tasso Completamento</div><div class="kpi-val" style="color:#16a34a;">' + compPct + '%</div><div class="kpi-sub">' + done + ' completate su ' + validBase + ' valide (' + canc + ' ann.)' + prevDoneSub + '</div></div>' +
     '<div class="kpi-card" style="border-top-color:#2589f5;"><div class="kpi-label">Attive / In Corso</div><div class="kpi-val" style="color:#2589f5;">' + active + '</div><div class="kpi-sub">Pratiche aperte da gestire</div></div>' +
     '<div class="kpi-card" style="border-top-color:#ef4444;"><div class="kpi-label">Critiche / ≤ 48h</div><div class="kpi-val" style="color:#ef4444;">' + critCount + '</div><div class="kpi-sub">Scadute o in consegna entro 48h</div></div>';
 
@@ -896,7 +997,7 @@ function renderStats() {
   const months = ['Gen','Feb','Mar','Apr','Mag','Giu','Lug','Ago','Set','Ott','Nov','Dic'];
   const mDone = new Array(12).fill(0), mAct = new Array(12).fill(0);
   subset.forEach(function(t) {
-    const refDate = (selYear && t.date && t.date.startsWith(selYear)) ? t.date : (t.insDate || t.date || (t.createdAt ? t.createdAt.slice(0, 10) : ''));
+    const refDate = getStatsRefDate(t, selPeriod === 'CUSTOM' ? '' : selYear);
     if (!refDate || refDate.length < 7) return;
     const mIdx = parseInt(refDate.slice(5, 7), 10) - 1;
     if (mIdx >= 0 && mIdx < 12) {

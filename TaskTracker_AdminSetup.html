@@ -362,6 +362,35 @@
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <h3 style="font-size:1.02rem;">📊 Punto di Situazione &amp; Statistiche Uff. OI</h3>
           <select id="stats-year" class="pill-ctrl"></select>
+          <select id="stats-period" class="pill-ctrl" title="Filtra per periodo">
+            <option value="">Tutto l'anno</option>
+            <optgroup label="Trimestri">
+              <option value="Q1">Q1 (Gen–Mar)</option>
+              <option value="Q2">Q2 (Apr–Giu)</option>
+              <option value="Q3">Q3 (Lug–Set)</option>
+              <option value="Q4">Q4 (Ott–Dic)</option>
+            </optgroup>
+            <optgroup label="Mesi">
+              <option value="M01">Gennaio</option>
+              <option value="M02">Febbraio</option>
+              <option value="M03">Marzo</option>
+              <option value="M04">Aprile</option>
+              <option value="M05">Maggio</option>
+              <option value="M06">Giugno</option>
+              <option value="M07">Luglio</option>
+              <option value="M08">Agosto</option>
+              <option value="M09">Settembre</option>
+              <option value="M10">Ottobre</option>
+              <option value="M11">Novembre</option>
+              <option value="M12">Dicembre</option>
+            </optgroup>
+            <option value="CUSTOM">Intervallo Da–A…</option>
+          </select>
+          <span id="stats-custom-dates" class="hidden" style="display:inline-flex; align-items:center; gap:6px;">
+            <input type="date" id="stats-from" class="pill-ctrl" title="Data inizio">
+            <span style="color:var(--muted); font-size:0.8rem;">→</span>
+            <input type="date" id="stats-to" class="pill-ctrl" title="Data fine">
+          </span>
           <select id="stats-sec" class="pill-ctrl">
             <option value="">Tutte le Sezioni (Ufficio OI)</option>
             <option value="NATO">Sezione NATO</option>
