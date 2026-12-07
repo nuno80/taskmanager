@@ -45,10 +45,10 @@ function toggleRail() {
 let draggedTaskId = null;
 
 // Helper non bloccanti per scrittura Audit Log mensile in background
-function appendAuditLogInBackground(action, sec, targetTitle, details) {
+function appendAuditLogInBackground(action, sec, targetTitle, details, isInternal) {
   (async function() {
     try {
-      await appendAuditLog(action, sec, targetTitle, details);
+      await appendAuditLog(action, sec, targetTitle, details, isInternal);
     } catch (err) {
       console.warn('Errore scrittura Audit Log in background (non bloccante):', err);
     }
@@ -90,6 +90,7 @@ function findPotentialDuplicatesForDraft(draft, ignoreId) {
   const draftTitleNorm = normalizeText(draft.title);
 
   tasks.forEach(function(t) {
+    if (!canViewTask(t)) return;
     if (ignoreId && t.id === ignoreId) return;
     const reasons = [];
     if (draftAto && t.ato && String(t.ato).trim().toLowerCase() === draftAto && t.sec === draft.sec && getTaskYear(t) === draftYear) {
@@ -149,6 +150,7 @@ function openDuplicatesModal() {
   dupsSelectedIds.clear();
   const groups = [], atoMap = {}, protMap = {}, titleMap = {};
   tasks.forEach(function(t) {
+    if (!canViewTask(t)) return;
     const yr = getTaskYear(t), ato = String(t.ato || '').trim().toLowerCase();
     if (ato) { const k = t.sec + '|' + yr + '|' + ato; (atoMap[k] = atoMap[k] || []).push(t); }
     const prot = String(t.prot || '').trim().toLowerCase();
@@ -196,7 +198,7 @@ function deleteSelectedDuplicates() {
     const copy = Object.assign({}, t, { deleted: true, deletedBy: userLabel, deletedAt: nowISO });
     deletedItems.push(copy);
     deletedIdSet.add(copy.id);
-    bgLogs.push({ action: 'ELIMINATO', sec: copy.sec, target: '[' + (copy.code || '-') + '] ' + copy.title, details: 'Spostata nel Cestino (Controllo Duplicati)' });
+    bgLogs.push({ action: 'ELIMINATO', sec: copy.sec, target: '[' + (copy.code || '-') + '] ' + copy.title, details: 'Spostata nel Cestino (Controllo Duplicati)', isInternal: Boolean(copy.isInternal) });
   });
 
   tasks = tasks.filter(function(x) { return !deletedIdSet.has(x.id); });
@@ -308,7 +310,7 @@ async function loadAndRenderTaskHistory(taskObj) {
 
   const codeTag = taskObj.code ? ('[' + taskObj.code + ']') : '';
   const taskLogs = logs.filter(function(l) {
-    if (!l) return false;
+    if (!l || !canViewLog(l)) return false;
     if (codeTag && l.target && l.target.includes(codeTag)) return true;
     if (l.target && l.target.includes(taskObj.id)) return true;
     return false;
@@ -335,8 +337,20 @@ async function loadAndRenderTaskHistory(taskObj) {
 
 const MODAL_FIELD_IDS = ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-date','t-time','t-status','t-prot','t-link','t-notes'];
 
+function syncInternalCheckboxVisibility(editable) {
+  const wrap = document.getElementById('t-internal-wrap');
+  const chk = document.getElementById('t-internal');
+  if (!wrap || !chk) return;
+  const isAdmin = currentUser && currentUser.role === 'admin';
+  const secVal = document.getElementById('t-sec') ? document.getElementById('t-sec').value : '';
+  const allowed = !isAdmin && secVal && secVal !== 'Ufficio' && currentUser && currentUser.sec === secVal;
+  wrap.classList.toggle('hidden', !allowed);
+  chk.disabled = !editable || !allowed;
+}
+
 function openModal(id) {
   const t = id ? tasks.find(function(x) { return x.id === id; }) : null;
+  if (t && !canViewTask(t)) return;
   const editable = t ? canEditTask(t) : true;
   const isAdmin = currentUser && currentUser.role === 'admin';
   const curSecFilter = getActiveSectionFilter();
@@ -368,6 +382,8 @@ function openModal(id) {
   document.getElementById('t-link').value = t ? (t.link || '') : '';
   document.getElementById('t-notes').value = t ? (t.notes || '') : '';
   document.getElementById('t-mid-done').checked = t ? Boolean(t.midDone) : false;
+  const intChk = document.getElementById('t-internal');
+  if (intChk) intChk.checked = t ? Boolean(t.isInternal) : false;
 
   modalChecklist = (t && Array.isArray(t.checklist))
     ? t.checklist.map(function(c) { return { text: String(c.text || ''), done: Boolean(c.done) }; })
@@ -393,6 +409,7 @@ function openModal(id) {
   MODAL_FIELD_IDS.concat(['t-mid-done']).forEach(function(fid) {
     document.getElementById(fid).disabled = !editable;
   });
+  syncInternalCheckboxVisibility(editable);
 
   updateModalDuplicateWarning();
   hideUnsavedBar();
@@ -409,6 +426,7 @@ function getModalFormSnapshot() {
     snap[fid] = el ? el.value : '';
   });
   snap.midDone = Boolean(document.getElementById('t-mid-done') && document.getElementById('t-mid-done').checked);
+  snap.isInternal = Boolean(document.getElementById('t-internal') && document.getElementById('t-internal').checked);
   snap.checklist = modalChecklist.map(function(c) { return { text: c.text, done: Boolean(c.done) }; });
   return JSON.stringify(snap);
 }
@@ -475,6 +493,9 @@ function createSchedaFromModalTask() {
   document.getElementById('t-date').value = '';
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
+  const intChkSch = document.getElementById('t-internal');
+  if (intChkSch) intChkSch.checked = !isAdmin && Boolean(orig.isInternal);
+  syncInternalCheckboxVisibility(true);
   document.getElementById('t-status').value = 'In lavorazione';
   document.getElementById('t-link').value = '';
   document.getElementById('t-notes').value = 'Derivata da ' + (orig.code || orig.title);
@@ -524,6 +545,9 @@ function duplicateCurrentModalTask() {
   document.getElementById('t-date').value = '';
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
+  const intChkSch = document.getElementById('t-internal');
+  if (intChkSch) intChkSch.checked = !isAdmin && Boolean(orig.isInternal);
+  syncInternalCheckboxVisibility(true);
   document.getElementById('t-status').value = 'In lavorazione';
 
   modalChecklist = Array.isArray(orig.checklist)
@@ -676,6 +700,7 @@ async function saveTask() {
     checklist: checklistClean,
     secChecks: (sec === 'Ufficio') ? Object.assign({ NATO: false, UE: false, ONU: false, FOI: false }, (oldTask && oldTask.secChecks) ? oldTask.secChecks : {}) : undefined,
     midDone: document.getElementById('t-mid-done').checked,
+    isInternal: Boolean(currentUser && currentUser.role !== 'admin' && sec !== 'Ufficio' && currentUser.sec === sec && document.getElementById('t-internal') && document.getElementById('t-internal').checked),
     completedAt: computeCompletedAt(oldTask, statusVal, nowISO),
     createdBy: oldTask ? (oldTask.createdBy || userLabel) : userLabel,
     createdAt: oldTask ? (oldTask.createdAt || nowISO) : nowISO,
@@ -688,6 +713,7 @@ async function saveTask() {
     if (oldTask.date !== item.date || oldTask.time !== item.time) diffs.push('Scadenza: ' + (oldTask.date || '-') + ' → ' + (item.date || '-') + ' ' + item.time);
     if (oldTask.dest !== item.dest) diffs.push('Approv.: ' + oldTask.dest + ' → ' + item.dest);
     if (oldTask.sec !== item.sec) diffs.push('Sezione: ' + oldTask.sec + ' → ' + item.sec);
+    if (Boolean(oldTask.isInternal) !== Boolean(item.isInternal)) diffs.push('Visibilità: ' + (item.isInternal ? 'Interno Sezione' : 'Condivisa'));
     if (oldTask.title !== item.title) diffs.push('Oggetto modificato');
     const oldChk = Array.isArray(oldTask.checklist) ? oldTask.checklist : [];
     const oldDone = oldChk.filter(function(c) { return c && c.done; }).length;
@@ -730,7 +756,7 @@ async function saveTask() {
   queueSingleTaskSave(item, tasks.concat(deletedTasks), oldTask ? oldTask.sec : null);
   const logAction = oldTask ? 'MODIFICATO' : 'CREATO';
   const logDetails = oldTask ? (diffs.join(' | ') || 'Aggiornamento pratica') : ('Nuova pratica — ' + item.status);
-  appendAuditLogInBackground(logAction, item.sec, '[' + item.code + '] ' + item.title, logDetails);
+  appendAuditLogInBackground(logAction, item.sec, '[' + item.code + '] ' + item.title, logDetails, Boolean(item.isInternal));
 }
 
 function deleteTaskById(id) {
@@ -784,7 +810,8 @@ function applyBatchStatus() {
       action: 'MODIFICATO',
       sec: updated.sec,
       target: '[' + (updated.code || '-') + '] ' + updated.title,
-      details: 'Stato (Batch): ' + oldStatus + ' → ' + newStatus
+      details: 'Stato (Batch): ' + oldStatus + ' → ' + newStatus,
+      isInternal: Boolean(updated.isInternal)
     });
   });
 
@@ -828,7 +855,8 @@ function applyBatchDate() {
       action: 'SPOSTATO',
       sec: updated.sec,
       target: '[' + (updated.code || '-') + '] ' + updated.title,
-      details: 'Scadenza (Batch): ' + oldDate + ' → ' + newDate
+      details: 'Scadenza (Batch): ' + oldDate + ' → ' + newDate,
+      isInternal: Boolean(updated.isInternal)
     });
   });
 
@@ -867,7 +895,8 @@ function applyBatchSoftDelete() {
       action: 'ELIMINATO',
       sec: copy.sec,
       target: '[' + (copy.code || '-') + '] ' + copy.title,
-      details: 'Spostata nel Cestino (Batch)'
+      details: 'Spostata nel Cestino (Batch)',
+      isInternal: Boolean(copy.isInternal)
     });
   });
 
@@ -896,6 +925,7 @@ function renderLogTable() {
   const fSec = document.getElementById('log-filter-sec').value;
   const fAct = document.getElementById('log-filter-action').value;
   const filtered = logs.filter(function(l) {
+    if (!canViewLog(l)) return false;
     if (fSec && l.sec !== fSec) return false;
     if (fAct && l.action !== fAct) return false;
     if (q && ![l.user, l.target, l.details, l.action].join(' ').toLowerCase().includes(q)) return false;
@@ -929,7 +959,7 @@ function downloadCSV(filename, content) {
 function exportTasksCSV() {
   const headers = ['code','ato','insDate','tipo','sec','prio','classif','title','prot','pcnOut','pcnIn','status','dest','date','time','link','midDone','notes','createdBy','createdAt','updatedBy','updatedAt'];
   const rows = [headers.join(';')];
-  tasks.forEach(function(t) {
+  tasks.filter(canViewTask).forEach(function(t) {
     rows.push(headers.map(function(h) { return csvSafeCell(t[h] ?? ''); }).join(';'));
   });
   downloadCSV('export_task_OI_' + toISODateLocal(new Date()) + '.csv', rows.join('\r\n'));
@@ -937,7 +967,7 @@ function exportTasksCSV() {
 
 function exportLogCSV() {
   const rows = ['DataOra;Utente;SezioneUtente;SezionePratica;Azione;Pratica;Dettagli'];
-  logs.forEach(function(l) {
+  logs.filter(canViewLog).forEach(function(l) {
     rows.push([formatTimestamp(l.ts), l.user, l.userSec, l.sec, l.action, l.target, l.details].map(csvSafeCell).join(';'));
   });
   downloadCSV('log_attivita_OI_' + toISODateLocal(new Date()) + '.csv', rows.join('\r\n'));
@@ -1460,20 +1490,21 @@ async function refreshQuickReconnect() {
    CESTINO PRATICHE (ADMIN) & BACKUP INTEGRALE JSON
    ------------------------------------------------------------------------- */
 function renderAdminTrash() {
+  const visibleDeleted = deletedTasks.filter(canViewTask);
   const cntEl = document.getElementById('admin-trash-count');
-  if (cntEl) cntEl.textContent = deletedTasks.length;
+  if (cntEl) cntEl.textContent = visibleDeleted.length;
   const tabCntEl = document.getElementById('admin-trash-tab-count');
-  if (tabCntEl) tabCntEl.textContent = deletedTasks.length;
+  if (tabCntEl) tabCntEl.textContent = visibleDeleted.length;
 
   const tbody = document.getElementById('admin-trash-tbody');
   if (!tbody) return;
 
-  if (deletedTasks.length === 0) {
+  if (visibleDeleted.length === 0) {
     tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:18px; color:var(--muted); font-style:italic;">Nessuna pratica presente nel Cestino.</td></tr>';
     return;
   }
 
-  const sorted = deletedTasks.slice().sort(function(a, b) {
+  const sorted = visibleDeleted.slice().sort(function(a, b) {
     const da = a.deletedAt ? new Date(a.deletedAt).getTime() : 0;
     const db = b.deletedAt ? new Date(b.deletedAt).getTime() : 0;
     return db - da;
@@ -1899,6 +1930,7 @@ function initApp() {
   document.getElementById('t-sec').addEventListener('change', function() {
     updateCodePreviewForNewTask();
     updateModalDuplicateWarning();
+    syncInternalCheckboxVisibility(true);
   });
   ['t-ato', 't-prot', 't-title'].forEach(function(fid) {
     document.getElementById(fid).addEventListener('input', updateModalDuplicateWarning);
@@ -1970,7 +2002,7 @@ function initApp() {
     btnPurgeOld.addEventListener('click', async function() {
       const cutoff = Date.now() - (30 * 86400000);
       const count = deletedTasks.filter(function(t) {
-        if (!t.deletedAt) return false;
+        if (!canViewTask(t) || !t.deletedAt) return false;
         const dt = new Date(t.deletedAt).getTime();
         return !isNaN(dt) && dt < cutoff;
       }).length;
@@ -2288,7 +2320,7 @@ function initApp() {
       }
       render();
       queueSingleTaskSave(updated, tasks.concat(deletedTasks));
-      appendAuditLogInBackground('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Kanban Stato: ' + oldStatus + ' → ' + newStatus);
+      appendAuditLogInBackground('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Kanban Stato: ' + oldStatus + ' → ' + newStatus, Boolean(updated.isInternal));
       return;
     }
 
@@ -2307,7 +2339,7 @@ function initApp() {
       showToast('✓ Pratica ' + (updated.code || '') + ' spostata in ' + safeSec);
       render();
       queueSingleTaskSave(updated, tasks.concat(deletedTasks), oldSec);
-      appendAuditLogInBackground('SPOSTATO', safeSec, '[' + (updated.code || '-') + '] ' + updated.title, 'Sezione: ' + oldSec + ' → ' + safeSec);
+      appendAuditLogInBackground('SPOSTATO', safeSec, '[' + (updated.code || '-') + '] ' + updated.title, 'Sezione: ' + oldSec + ' → ' + safeSec, Boolean(updated.isInternal));
     }
   });
 
@@ -2382,7 +2414,7 @@ function initApp() {
       populateYearLists();
       render();
       queueSingleTaskSave(updated, tasks.concat(deletedTasks));
-      appendAuditLogInBackground('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario nav: ' + oldStr + ' → ' + updated.date + ' ' + (updated.time || '12:00'));
+      appendAuditLogInBackground('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario nav: ' + oldStr + ' → ' + updated.date + ' ' + (updated.time || '12:00'), Boolean(updated.isInternal));
     });
   }
 
@@ -2447,7 +2479,7 @@ function initApp() {
     populateYearLists();
     render();
     queueSingleTaskSave(updated, tasks.concat(deletedTasks));
-    appendAuditLogInBackground('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario: ' + oldStr + ' → ' + updated.date + ' ' + updated.time);
+    appendAuditLogInBackground('SPOSTATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Calendario: ' + oldStr + ' → ' + updated.date + ' ' + updated.time, Boolean(updated.isInternal));
   });
 
   window.addEventListener('dragend', function() {
@@ -2484,7 +2516,7 @@ function initApp() {
       showToast('✓ Verifica intermedia confermata per ' + (updated.code || ''));
       render();
       queueSingleTaskSave(updated, tasks.concat(deletedTasks));
-      appendAuditLogInBackground('VERIFICA', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Verifica intermedia (-7gg) effettuata');
+      appendAuditLogInBackground('VERIFICA', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Verifica intermedia (-7gg) effettuata', Boolean(updated.isInternal));
     } else if (action === 'open-link') {
       e.stopPropagation();
       openOrCopyLink(t.link);
@@ -2505,7 +2537,7 @@ function initApp() {
       showToast((prevChecks[checkSec] ? '✓ Contributo ' : '↺ Rimosso contributo ') + checkSec + ' (' + doneCnt + '/4)');
       render();
       queueSingleTaskSave(updated, tasks.concat(deletedTasks));
-      appendAuditLogInBackground('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Contributo ' + checkSec + ': ' + (prevChecks[checkSec] ? 'Consegnato' : 'Da consegnare') + ' (' + doneCnt + '/4)');
+      appendAuditLogInBackground('MODIFICATO', updated.sec, '[' + (updated.code || '-') + '] ' + updated.title, 'Contributo ' + checkSec + ': ' + (prevChecks[checkSec] ? 'Consegnato' : 'Da consegnare') + ' (' + doneCnt + '/4)', Boolean(updated.isInternal));
     }
   });
 

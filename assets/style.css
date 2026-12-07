@@ -1346,3 +1346,13 @@ tr:hover { background: var(--table-hover); }
   padding: 8px 12px;
   font-size: 0.8rem;
 }
+
+/* Badge task Interno Sezione */
+.k-pill.p-int {
+  background: #334155;
+  color: #f8fafc;
+}
+[data-theme="dark"] .k-pill.p-int {
+  background: #475569;
+  color: #f8fafc;
+}

@@ -815,9 +815,9 @@ async function saveUsersToStorage() {
 /* -------------------------------------------------------------------------
    AUDIT LOG MENSILE (logs_YYYY-MM.json) CON CODA SERIALIZZATA
    ------------------------------------------------------------------------- */
-function buildAuditLogEntry(action, sec, targetTitle, details) {
+function buildAuditLogEntry(action, sec, targetTitle, details, isInternal) {
   const now = new Date();
-  return {
+  const entry = {
     id: 'LOG-' + now.getTime() + '-' + Math.random().toString(36).slice(2, 6),
     ts: now.toISOString(),
     user: currentUser ? currentUser.name : 'Sistema',
@@ -827,6 +827,8 @@ function buildAuditLogEntry(action, sec, targetTitle, details) {
     target: targetTitle || '-',
     details: details || ''
   };
+  if (isInternal) entry.isInternal = true;
+  return entry;
 }
 
 function enqueueLogWrite(fn) {
@@ -835,8 +837,8 @@ function enqueueLogWrite(fn) {
   return next;
 }
 
-async function appendAuditLog(action, sec, targetTitle, details) {
-  const entry = buildAuditLogEntry(action, sec, targetTitle, details);
+async function appendAuditLog(action, sec, targetTitle, details, isInternal) {
+  const entry = buildAuditLogEntry(action, sec, targetTitle, details, isInternal);
   logs.unshift(entry);
   if (storageMode === 'fs') {
     return enqueueLogWrite(async function() {
@@ -854,7 +856,7 @@ async function appendAuditLog(action, sec, targetTitle, details) {
 async function appendAuditLogsBatch(rawEntries) {
   if (!Array.isArray(rawEntries) || rawEntries.length === 0) return;
   const entries = rawEntries.map(function(e) {
-    return buildAuditLogEntry(e.action, e.sec, e.target, e.details);
+    return buildAuditLogEntry(e.action, e.sec, e.target, e.details, Boolean(e.isInternal));
   });
   for (let i = entries.length - 1; i >= 0; i--) {
     logs.unshift(entries[i]);
@@ -1126,8 +1128,20 @@ function performLogin() {
   render();
 }
 
+function canViewTask(t) {
+  if (!t || !t.isInternal) return true;
+  return Boolean(currentUser && currentUser.role !== 'admin' && currentUser.sec === t.sec);
+}
+function canViewLog(l) {
+  if (!l || !l.isInternal) return true;
+  return Boolean(currentUser && currentUser.role !== 'admin' && currentUser.sec === l.sec);
+}
 function canEditSection(sec) { return currentUser && (currentUser.role === 'admin' || currentUser.sec === sec || sec === 'Ufficio'); }
-function canEditTask(t) { return !t || canEditSection(t.sec); }
+function canEditTask(t) {
+  if (!t) return true;
+  if (t.isInternal) return canViewTask(t);
+  return canEditSection(t.sec);
+}
 
 /* -------------------------------------------------------------------------
    GESTIONE CESTINO (SOFT DELETE) & OPERAZIONI AMMINISTRATORE
@@ -1146,7 +1160,7 @@ function softDeleteTaskById(id) {
   tasks = tasks.filter(function(x) { return x.id !== id; });
   deletedTasks.unshift(t);
   queueSingleTaskSave(t, tasks.concat(deletedTasks));
-  appendAuditLog('ELIMINATO', t.sec, '[' + (t.code || '-') + '] ' + t.title, 'Spostata nel Cestino').catch(function() {});
+  appendAuditLog('ELIMINATO', t.sec, '[' + (t.code || '-') + '] ' + t.title, 'Spostata nel Cestino', Boolean(t.isInternal)).catch(function() {});
 }
 
 function restoreTaskFromTrash(id) {
@@ -1212,6 +1226,9 @@ async function purgeExpiredTrash(days) {
     localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(tasks.concat(deletedTasks)));
   }
 
-  appendAuditLog('ADMIN', 'ADMIN', 'Pulizia Cestino', 'Eliminate definitivamente ' + expired.length + ' pratiche con più di ' + days + ' giorni').catch(function() {});
-  return expired.length;
+  const visibleCount = expired.filter(canViewTask).length;
+  if (visibleCount > 0) {
+    appendAuditLog('ADMIN', 'ADMIN', 'Pulizia Cestino', 'Eliminate definitivamente ' + visibleCount + ' pratiche con più di ' + days + ' giorni').catch(function() {});
+  }
+  return visibleCount;
 }

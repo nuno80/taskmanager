@@ -42,8 +42,9 @@ function setActiveSectionFilter(val) {
    ANNI, FESTIVI & VALUTAZIONE SCADENZE
    ------------------------------------------------------------------------- */
 function populateYearLists() {
+  const visibleTasks = tasks.filter(canViewTask);
   const yearSet = new Set([String(new Date().getFullYear())]);
-  tasks.forEach(function(t) {
+  visibleTasks.forEach(function(t) {
     yearSet.add(getTaskYear(t));
     if (t.date && /^\d{4}/.test(t.date)) yearSet.add(t.date.slice(0, 4));
   });
@@ -53,9 +54,9 @@ function populateYearLists() {
   const popList = document.getElementById('popover-year-list');
   if (popList) {
     popList.innerHTML =
-      '<div class="popover-item' + (activeYearFilter === '' ? ' active' : '') + '" data-yr=""><span>📁 Tutti gli Anni</span> <span style="font-size:0.72rem; opacity:0.8;">(' + tasks.length + ')</span></div>' +
+      '<div class="popover-item' + (activeYearFilter === '' ? ' active' : '') + '" data-yr=""><span>📁 Tutti gli Anni</span> <span style="font-size:0.72rem; opacity:0.8;">(' + visibleTasks.length + ')</span></div>' +
       years.map(function(y) {
-        const cnt = tasks.filter(function(t) { return matchesYearFilter(t, y); }).length;
+        const cnt = visibleTasks.filter(function(t) { return matchesYearFilter(t, y); }).length;
         return '<div class="popover-item' + (activeYearFilter === y ? ' active' : '') + '" data-yr="' + escapeHtml(y) + '"><span>📁 Anno ' + escapeHtml(y) + '</span> <span style="font-size:0.72rem; opacity:0.8;">(' + cnt + ')</span></div>';
       }).join('');
   }
@@ -227,6 +228,7 @@ function getFilteredTasks() {
   const dirMult = sortDirection === 'desc' ? -1 : 1;
 
   return tasks.filter(function(t) {
+    if (!canViewTask(t)) return false;
     if (hideCompleted && isClosedStatus(t.status)) return false;
     if (activeYearFilter && !matchesYearFilter(t, activeYearFilter)) return false;
     if (secVal && t.sec !== secVal) return false;
@@ -273,6 +275,7 @@ function updateSidebarCounters() {
 
   // Contatori per sezione (aggiornati in-place sui testi delle option, senza ricreare innerHTML!)
   const baseForSections = tasks.filter(function(t) {
+    if (!canViewTask(t)) return false;
     if (hideCompleted && isClosedStatus(t.status)) return false;
     if (activeYearFilter && !matchesYearFilter(t, activeYearFilter)) return false;
     return true;
@@ -298,6 +301,7 @@ function updateSidebarCounters() {
 
   // Scope coerente con Anno e Sezione selezionati
   const scopedTasks = tasks.filter(function(t) {
+    if (!canViewTask(t)) return false;
     if (activeYearFilter && !matchesYearFilter(t, activeYearFilter)) return false;
     if (secVal && t.sec !== secVal) return false;
     return true;
@@ -480,6 +484,7 @@ function renderKanbanCard(t) {
       '<div class="k-title">' + escapeHtml(t.title) + '</div>' +
     '</div>' +
     '<div class="k-tags">' +
+      (t.isInternal ? '<span class="k-pill p-int" title="Visibile solo alla tua sezione">🔒 Interno</span>' : '') +
       urgPill +
       secChecksPill +
       chkPill +
@@ -658,7 +663,7 @@ function renderTable(list) {
       '<td>' + escapeHtml(t.tipo) + '</td>' +
       '<td>' + escapeHtml(t.prio) + '</td>' +
       '<td><small>' + escapeHtml(t.classif) + '</small></td>' +
-      '<td><b>' + escapeHtml(t.title) + '</b>' + (t.notes ? '<br><small style="color:var(--note-text);">📝 ' + escapeHtml(t.notes) + '</small>' : '') + (t.link ? '<br><button type="button" class="k-link-pill" data-action="open-link" data-id="' + safeId + '" title="' + escapeHtml(t.link) + '" style="margin-top:3px;">Apri</button>' : '') + '</td>' +
+      '<td>' + (t.isInternal ? '<span class="k-pill p-int" style="margin-right:5px;" title="Visibile solo alla tua sezione">🔒 Interno</span>' : '') + '<b>' + escapeHtml(t.title) + '</b>' + (t.notes ? '<br><small style="color:var(--note-text);">📝 ' + escapeHtml(t.notes) + '</small>' : '') + (t.link ? '<br><button type="button" class="k-link-pill" data-action="open-link" data-id="' + safeId + '" title="' + escapeHtml(t.link) + '" style="margin-top:3px;">Apri</button>' : '') + '</td>' +
       '<td>' + escapeHtml(t.prot || '//') + '</td>' +
       '<td>' + escapeHtml(formatD(t.insDate)) + '</td>' +
       '<td><small>' + escapeHtml(formatD(t.pcnOut)) + '<br>' + escapeHtml(formatD(t.pcnIn)) + '</small></td>' +
@@ -824,6 +829,7 @@ function getStatsSubset(yearStr, periodVal, fromStr, toStr, secVal, tipoVal) {
   const qRanges = { Q1: [1, 3], Q2: [4, 6], Q3: [7, 9], Q4: [10, 12] };
 
   return tasks.filter(function(t) {
+    if (!canViewTask(t)) return false;
     if (secVal && t.sec !== secVal) return false;
     if (tipoVal && (t.tipo || 'Altro') !== tipoVal) return false;
 
@@ -1253,7 +1259,7 @@ function computeWorkflowStageStats(subset, logEntries, nowMs) {
   });
 
   logEntries.forEach(function(l) {
-    if (!l || !l.target || !l.ts) return;
+    if (!l || !l.target || !l.ts || !canViewLog(l)) return;
     const tsMs = new Date(l.ts).getTime();
     if (isNaN(tsMs)) return;
 
@@ -1435,6 +1441,7 @@ function buildBriefingHtml(secFilter, includeDone7d) {
 
   // Filtra per sezione se specificata
   const baseList = tasks.filter(function(t) {
+    if (!canViewTask(t)) return false;
     if (safeSec && t.sec !== safeSec) return false;
     return true;
   });
