@@ -343,7 +343,7 @@ function updateSidebarCounters() {
 
   const btnMySec = document.getElementById('btn-qf-mysec');
   if (btnMySec) {
-    const isSecUser = currentUser && !hasAllSectionsAccess() && VALID_SECTIONS.includes(currentUser.sec);
+    const isSecUser = currentUser && currentUser.role !== 'admin' && VALID_SECTIONS.includes(currentUser.sec) && currentUser.sec !== 'Ufficio';
     btnMySec.classList.toggle('hidden', !isSecUser);
     if (isSecUser) {
       btnMySec.textContent = '👤 Mia Sez. (' + currentUser.sec + ')';

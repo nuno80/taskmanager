@@ -1088,7 +1088,9 @@ function showLoginStep(infoHtml, isFirstRun) {
   sel.innerHTML = users.map(function(u) {
     const label = u.role === 'admin'
       ? (u.name + ' [AMMINISTRATORE]')
-      : (u.role === 'supervisor' ? (u.name + ' [SUPERVISORE]') : (u.name + ' — Sezione ' + u.sec));
+      : (u.role === 'supervisor'
+          ? (u.sec === 'TUTTE' ? (u.name + ' [SUPERVISORE]') : (u.name + ' [SUPERVISORE — Sezione ' + u.sec + ']'))
+          : (u.name + ' — Sezione ' + u.sec));
     return '<option value="' + escapeHtml(u.id) + '">' + escapeHtml(label) + '</option>';
   }).join('');
   document.getElementById('login-pin').value = '';
@@ -1136,11 +1138,11 @@ function hasAllSectionsAccess(u) {
 }
 function canViewTask(t) {
   if (!t || !t.isInternal) return true;
-  return Boolean(currentUser && !hasAllSectionsAccess() && currentUser.sec === t.sec);
+  return Boolean(currentUser && currentUser.role !== 'admin' && currentUser.sec === t.sec);
 }
 function canViewLog(l) {
   if (!l || !l.isInternal) return true;
-  return Boolean(currentUser && !hasAllSectionsAccess() && currentUser.sec === l.sec);
+  return Boolean(currentUser && currentUser.role !== 'admin' && currentUser.sec === l.sec);
 }
 function canEditSection(sec) { return currentUser && (hasAllSectionsAccess() || currentUser.sec === sec || sec === 'Ufficio'); }
 function canEditTask(t) {
