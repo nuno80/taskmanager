@@ -176,7 +176,7 @@ function compareByDue(a, b) {
   return String(b.code || '').localeCompare(String(a.code || ''));
 }
 
-const TIPI_ORDER = ['Appunto', 'Coordinazione', 'Briefing', 'Schede', 'Flash Card', 'Dossier', 'Altro'];
+const TIPI_ORDER = ['Appunto', 'Coordinazione', 'Briefing', 'Schede', 'Flash Card', 'Dossier', 'Nota', 'Contributo', 'Cavalluccio', 'FIR', 'Approfondimento', 'Altro'];
 
 let briefingSortKey = 'due';
 let briefingSortDir = 1;

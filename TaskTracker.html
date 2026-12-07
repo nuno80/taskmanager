@@ -178,14 +178,6 @@
     <div class="top-left">
       <button type="button" id="btn-new-task" class="btn-add">+ Nuovo Task</button>
 
-      <div style="position:relative; display:inline-block;" id="tpl-dropdown-wrap">
-        <button type="button" id="btn-new-from-tpl" class="pill-ctrl" title="Crea pratica da modello precompilato">📋 Da Template ▾</button>
-        <div id="popover-templates" class="popover-dropdown hidden" style="left:0; top:calc(100% + 6px); min-width:240px;">
-          <div class="popover-title">Modelli Precompilati</div>
-          <div id="popover-template-list"></div>
-        </div>
-      </div>
-
       <input type="search" id="f-search" class="top-search" placeholder="🔍 Cerca codice, oggetto, ATO...">
 
       <div class="view-switch">
@@ -222,6 +214,11 @@
         <option value="Schede">Schede</option>
         <option value="Flash Card">Flash Card</option>
         <option value="Dossier">Dossier</option>
+        <option value="Nota">Nota</option>
+        <option value="Contributo">Contributo</option>
+        <option value="Cavalluccio">Cavalluccio</option>
+        <option value="FIR">FIR</option>
+        <option value="Approfondimento">Approfondimento</option>
         <option value="Altro">Altro</option>
       </select>
       <select id="f-dest" title="Filtra per livello approvativo">
@@ -407,6 +404,11 @@
             <option value="Schede">Schede</option>
             <option value="Flash Card">Flash Card</option>
             <option value="Dossier">Dossier</option>
+            <option value="Nota">Nota</option>
+            <option value="Contributo">Contributo</option>
+            <option value="Cavalluccio">Cavalluccio</option>
+            <option value="FIR">FIR</option>
+            <option value="Approfondimento">Approfondimento</option>
             <option value="Altro">Altro</option>
           </select>
         </div>
@@ -547,6 +549,11 @@
           <option value="Schede">Schede</option>
           <option value="Flash Card">Flash Card</option>
           <option value="Dossier">Dossier</option>
+          <option value="Nota">Nota</option>
+          <option value="Contributo">Contributo</option>
+          <option value="Cavalluccio">Cavalluccio</option>
+          <option value="FIR">FIR</option>
+          <option value="Approfondimento">Approfondimento</option>
           <option value="Altro">Altro</option>
         </select>
       </div>
@@ -588,21 +595,6 @@
           <option value="UG">UG (Ufficio Gabinetto)</option>
           <option value="Altro">Altro</option>
         </select>
-      </div>
-    </div>
-
-    <div class="form-row">
-      <div class="form-group">
-        <label>Data Inserimento</label>
-        <input type="date" id="t-ins-date">
-      </div>
-      <div class="form-group">
-        <label>Consegna a Prot./PCN</label>
-        <input type="date" id="t-pcn-out">
-      </div>
-      <div class="form-group">
-        <label>Rientro da Prot./PCN</label>
-        <input type="date" id="t-pcn-in">
       </div>
     </div>
 
@@ -682,9 +674,6 @@
         <button type="button" class="pill-ctrl chk-preset-pill" data-preset="Flash card">+ Flash card</button>
       </div>
     </div>
-
-    <!-- ULTIMA MODIFICA (visibile solo aprendo il task) -->
-    <div id="t-audit-box" class="audit-footer hidden"></div>
     </div>
 
     <!-- PANNELLO CRONOLOGIA SINGOLA PRATICA -->
@@ -804,7 +793,7 @@
 
     <div id="admin-pane-users" style="display:flex; flex-direction:column; gap:12px;">
       <div class="admin-add-card">
-        <div style="font-weight:700; font-size:0.9rem; color:var(--accent-text);">➕ Aggiungi Nuovo Utente</div>
+        <div id="adm-form-title" style="font-weight:700; font-size:0.9rem; color:var(--accent-text);">➕ Aggiungi Nuovo Utente</div>
         <div class="form-row-4">
           <div class="form-group">
             <label for="adm-name">Nome / Grado e Cognome *</label>
@@ -831,7 +820,10 @@
             <label for="adm-pin">PIN Accesso *</label>
             <input type="text" id="adm-pin" placeholder="Es. 1234" value="1234">
           </div>
-          <button type="button" id="btn-adm-add-user" class="std-btn btn-primary" style="height:36px; padding:0 16px;">+ Crea Utente</button>
+          <div style="display:flex; gap:6px;">
+            <button type="button" id="btn-adm-add-user" class="std-btn btn-primary" style="height:36px; padding:0 16px;">+ Crea Utente</button>
+            <button type="button" id="btn-adm-cancel-edit" class="std-btn hidden" style="height:36px;">Annulla</button>
+          </div>
         </div>
       </div>
 

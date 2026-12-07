@@ -66,70 +66,6 @@ function appendAuditLogsBatchInBackground(entries) {
   })();
 }
 
-/* -------------------------------------------------------------------------
-   PACCHETTO 2: TEMPLATE PRATICHE PRECOMPILATE
-   ------------------------------------------------------------------------- */
-const TASK_TEMPLATES = [
-  {
-    id: 'tpl-appunto-casmd',
-    label: 'Appunto',
-    tipo: 'Appunto',
-    prio: 'Urgente',
-    classif: 'Riservato / NATO Restricted',
-    dest: 'Ca.SMD',
-    daysDue: 3,
-    checklist: []
-  },
-  {
-    id: 'tpl-coord-interforze',
-    label: 'Coordinazione',
-    tipo: 'Coordinazione',
-    prio: 'Ordinario',
-    classif: 'Uso Ufficiale / NATO Unclassified',
-    dest: 'CR',
-    daysDue: 5,
-    checklist: []
-  },
-  {
-    id: 'tpl-briefing-nato-ue',
-    label: 'Briefing',
-    tipo: 'Briefing',
-    prio: 'Urgente',
-    classif: 'Riservato / NATO Restricted',
-    dest: 'SCa.SMD',
-    daysDue: 4,
-    checklist: ['Richiesta contributi', 'Ricezione contributi']
-  },
-  {
-    id: 'tpl-flash-card',
-    label: 'Flash Card',
-    tipo: 'Flash Card',
-    prio: 'Critica / Flash',
-    classif: 'Uso Ufficiale / NATO Unclassified',
-    dest: 'CU/VCU',
-    daysDue: 1,
-    checklist: ['Richiesta contributi', 'Ricezione contributi']
-  },
-  {
-    id: 'tpl-dossier-periodico',
-    label: 'Dossier',
-    tipo: 'Dossier',
-    prio: 'Ordinario',
-    classif: 'Riservato / NATO Restricted',
-    dest: 'CR',
-    daysDue: 10,
-    checklist: [
-      'Richiesta obiettivi comunicativi',
-      'Ricezione obiettivi comunicativi',
-      'Richiesta contributi',
-      'Ricezione contributi',
-      'Creazione Flash Card',
-      'Dossier principale',
-      'Dossier di Supporto'
-    ]
-  }
-];
-
 function addMonthsSafe(y, m, d, deltaMonths) {
   const targetFirst = new Date(y, m + deltaMonths, 1);
   const maxDay = new Date(targetFirst.getFullYear(), targetFirst.getMonth() + 1, 0).getDate();
@@ -173,12 +109,14 @@ function findPotentialDuplicatesForDraft(draft, ignoreId) {
 
 function updateModalDuplicateWarning() {
   const box = document.getElementById('modal-dup-warning');
+  const existingId = document.getElementById('t-id').value;
+  const oldTask = existingId ? tasks.find(function(x) { return x.id === existingId; }) : null;
   const draft = {
     sec: document.getElementById('t-sec').value,
     ato: document.getElementById('t-ato').value,
     prot: document.getElementById('t-prot').value,
     title: document.getElementById('t-title').value,
-    insDate: document.getElementById('t-ins-date').value
+    insDate: (oldTask && oldTask.insDate) ? oldTask.insDate : toISODateLocal(new Date())
   };
   const dups = findPotentialDuplicatesForDraft(draft, document.getElementById('t-id').value);
   if (!dups.length) { box.classList.add('hidden'); box.innerHTML = ''; return []; }
@@ -277,8 +215,7 @@ function deleteSelectedDuplicates() {
 function updateCodePreviewForNewTask() {
   if (document.getElementById('t-id').value) return;
   const sec = document.getElementById('t-sec').value;
-  const ins = document.getElementById('t-ins-date').value;
-  const preview = computeNextCodeFromList(tasks.concat(deletedTasks), sec, ins ? ins.slice(0, 4) : String(new Date().getFullYear()));
+  const preview = computeNextCodeFromList(tasks.concat(deletedTasks), sec, String(new Date().getFullYear()));
   document.getElementById('t-code-display').value = preview + ' (anteprima)';
   document.getElementById('modal-code-badge').textContent = preview;
 }
@@ -396,18 +333,17 @@ async function loadAndRenderTaskHistory(taskObj) {
   }).join('');
 }
 
-function openModal(id, templatePreset) {
+const MODAL_FIELD_IDS = ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-date','t-time','t-status','t-prot','t-link','t-notes'];
+
+function openModal(id) {
   const t = id ? tasks.find(function(x) { return x.id === id; }) : null;
-  const todayISO = toISODateLocal(new Date());
   const editable = t ? canEditTask(t) : true;
   const isAdmin = currentUser && currentUser.role === 'admin';
   const curSecFilter = getActiveSectionFilter();
 
   setModalTab('details');
 
-  document.getElementById('modal-title').textContent = t
-    ? 'Dettaglio Pratica'
-    : (templatePreset ? ('Nuova Pratica — ' + templatePreset.label.replace(/^[^\wÀ-ÿ]+/, '')) : 'Nuova Pratica / Task');
+  document.getElementById('modal-title').textContent = t ? 'Dettaglio Pratica' : 'Nuova Pratica / Task';
   document.getElementById('modal-readonly-tag').classList.toggle('hidden', editable);
   document.getElementById('btn-save-task').classList.toggle('hidden', !editable);
   document.getElementById('btn-delete-in-modal').classList.toggle('hidden', !(t && editable));
@@ -420,24 +356,12 @@ function openModal(id, templatePreset) {
   document.getElementById('t-code').value = t ? (t.code || '') : '';
   document.getElementById('t-ato').value = t ? (t.ato || '') : '';
   document.getElementById('t-sec').value = t ? sanitizeSection(t.sec) : (isAdmin ? (curSecFilter || 'NATO') : sanitizeSection(currentUser.sec));
-  document.getElementById('t-tipo').value = t ? (t.tipo || 'Appunto') : (templatePreset ? templatePreset.tipo : 'Appunto');
+  document.getElementById('t-tipo').value = t ? (t.tipo || 'Appunto') : 'Appunto';
   document.getElementById('t-title').value = t ? t.title : '';
-  document.getElementById('t-prio').value = t ? (t.prio || 'Ordinario') : (templatePreset ? templatePreset.prio : 'Ordinario');
-  document.getElementById('t-class').value = t ? (t.classif || 'Non Classificato') : (templatePreset ? templatePreset.classif : 'Non Classificato');
-  document.getElementById('t-dest').value = t ? normalizeApprover(t.dest) : (templatePreset ? templatePreset.dest : 'CR');
-  document.getElementById('t-ins-date').value = t ? (t.insDate || todayISO) : todayISO;
-  document.getElementById('t-pcn-out').value = t ? (t.pcnOut || '') : '';
-  document.getElementById('t-pcn-in').value = t ? (t.pcnIn || '') : '';
-
-  let initialDueDate = '';
-  if (t) {
-    initialDueDate = t.date || '';
-  } else if (templatePreset && templatePreset.daysDue) {
-    const d = new Date();
-    d.setDate(d.getDate() + templatePreset.daysDue);
-    initialDueDate = toISODateLocal(d);
-  }
-  document.getElementById('t-date').value = initialDueDate;
+  document.getElementById('t-prio').value = t ? (t.prio || 'Ordinario') : 'Ordinario';
+  document.getElementById('t-class').value = t ? (t.classif || 'Non Classificato') : 'Non Classificato';
+  document.getElementById('t-dest').value = t ? normalizeApprover(t.dest) : 'CR';
+  document.getElementById('t-date').value = t ? (t.date || '') : '';
   document.getElementById('t-time').value = t ? (t.time || '12:00') : '12:00';
   document.getElementById('t-status').value = t ? (t.status || 'In lavorazione') : 'In lavorazione';
   document.getElementById('t-prot').value = t ? (t.prot || '') : '';
@@ -445,15 +369,9 @@ function openModal(id, templatePreset) {
   document.getElementById('t-notes').value = t ? (t.notes || '') : '';
   document.getElementById('t-mid-done').checked = t ? Boolean(t.midDone) : false;
 
-  if (t) {
-    modalChecklist = Array.isArray(t.checklist)
-      ? t.checklist.map(function(c) { return { text: String(c.text || ''), done: Boolean(c.done) }; })
-      : [];
-  } else if (templatePreset && Array.isArray(templatePreset.checklist)) {
-    modalChecklist = templatePreset.checklist.map(function(txt) { return { text: String(txt || ''), done: false }; });
-  } else {
-    modalChecklist = [];
-  }
+  modalChecklist = (t && Array.isArray(t.checklist))
+    ? t.checklist.map(function(c) { return { text: String(c.text || ''), done: Boolean(c.done) }; })
+    : [];
   renderModalChecklist(editable);
   loadAndRenderTaskHistory(t);
 
@@ -472,20 +390,9 @@ function openModal(id, templatePreset) {
   } else if (secSelectEl) {
     Array.from(secSelectEl.options).forEach(function(opt) { opt.disabled = false; });
   }
-  ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes','t-mid-done'].forEach(function(fid) {
+  MODAL_FIELD_IDS.concat(['t-mid-done']).forEach(function(fid) {
     document.getElementById(fid).disabled = !editable;
   });
-
-  const auditBox = document.getElementById('t-audit-box');
-  if (t && (t.updatedBy || t.createdBy)) {
-    let html = '';
-    if (t.updatedBy) html += '<div>🕒 <b>Ultima modifica:</b> ' + escapeHtml(t.updatedBy) + ' — ' + escapeHtml(formatTimestamp(t.updatedAt)) + '</div>';
-    if (t.createdBy) html += '<div style="color:var(--muted); font-size:0.73rem;">Creato da: ' + escapeHtml(t.createdBy) + ' il ' + escapeHtml(formatTimestamp(t.createdAt)) + '</div>';
-    auditBox.innerHTML = html;
-    auditBox.classList.remove('hidden');
-  } else {
-    auditBox.classList.add('hidden');
-  }
 
   updateModalDuplicateWarning();
   hideUnsavedBar();
@@ -496,9 +403,8 @@ function openModal(id, templatePreset) {
 let modalInitialSnapshot = null;
 
 function getModalFormSnapshot() {
-  const ids = ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes'];
   const snap = {};
-  ids.forEach(function(fid) {
+  MODAL_FIELD_IDS.forEach(function(fid) {
     const el = document.getElementById(fid);
     snap[fid] = el ? el.value : '';
   });
@@ -553,9 +459,8 @@ function createSchedaFromModalTask() {
   document.getElementById('btn-duplicate-in-modal').classList.add('hidden');
   const schBtn = document.getElementById('btn-create-scheda-in-modal');
   if (schBtn) schBtn.classList.add('hidden');
-  document.getElementById('t-audit-box').classList.add('hidden');
 
-  ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes','t-mid-done'].forEach(function(fid) {
+  MODAL_FIELD_IDS.concat(['t-mid-done']).forEach(function(fid) {
     document.getElementById(fid).disabled = (fid === 't-sec' && !isAdmin);
   });
 
@@ -567,12 +472,9 @@ function createSchedaFromModalTask() {
   document.getElementById('t-dest').value = normalizeApprover(orig.dest);
   document.getElementById('t-ato').value = orig.ato || '';
   document.getElementById('t-prot').value = '';
-  document.getElementById('t-pcn-out').value = '';
-  document.getElementById('t-pcn-in').value = '';
   document.getElementById('t-date').value = '';
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
-  document.getElementById('t-ins-date').value = toISODateLocal(new Date());
   document.getElementById('t-status').value = 'In lavorazione';
   document.getElementById('t-link').value = '';
   document.getElementById('t-notes').value = 'Derivata da ' + (orig.code || orig.title);
@@ -603,9 +505,8 @@ function duplicateCurrentModalTask() {
   document.getElementById('btn-save-task').classList.remove('hidden');
   document.getElementById('btn-delete-in-modal').classList.add('hidden');
   document.getElementById('btn-duplicate-in-modal').classList.add('hidden');
-  document.getElementById('t-audit-box').classList.add('hidden');
 
-  ['t-ato','t-sec','t-tipo','t-title','t-prio','t-class','t-dest','t-ins-date','t-pcn-out','t-pcn-in','t-date','t-time','t-status','t-prot','t-link','t-notes','t-mid-done'].forEach(function(fid) {
+  MODAL_FIELD_IDS.concat(['t-mid-done']).forEach(function(fid) {
     document.getElementById(fid).disabled = (fid === 't-sec' && !isAdmin);
   });
 
@@ -620,12 +521,9 @@ function duplicateCurrentModalTask() {
 
   document.getElementById('t-ato').value = '';
   document.getElementById('t-prot').value = '';
-  document.getElementById('t-pcn-out').value = '';
-  document.getElementById('t-pcn-in').value = '';
   document.getElementById('t-date').value = '';
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
-  document.getElementById('t-ins-date').value = toISODateLocal(new Date());
   document.getElementById('t-status').value = 'In lavorazione';
 
   modalChecklist = Array.isArray(orig.checklist)
@@ -756,7 +654,7 @@ async function saveTask() {
 
   const nowISO = new Date().toISOString();
   const userLabel = currentUser.name + ' (' + currentUser.sec + ')';
-  const insDate = document.getElementById('t-ins-date').value || toISODateLocal(new Date());
+  const insDate = (oldTask && oldTask.insDate) ? oldTask.insDate : toISODateLocal(new Date());
   const id = existingId || ('TSK-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5));
   const code = (oldTask && oldTask.code) ? oldTask.code : await generateSafeAutoCode(sec, insDate.slice(0, 4));
   const statusVal = document.getElementById('t-status').value;
@@ -770,7 +668,8 @@ async function saveTask() {
     tipo: document.getElementById('t-tipo').value, title: title,
     prio: document.getElementById('t-prio').value, classif: document.getElementById('t-class').value,
     dest: document.getElementById('t-dest').value, insDate: insDate,
-    pcnOut: document.getElementById('t-pcn-out').value, pcnIn: document.getElementById('t-pcn-in').value,
+    pcnOut: (oldTask && oldTask.pcnOut) ? oldTask.pcnOut : '',
+    pcnIn: (oldTask && oldTask.pcnIn) ? oldTask.pcnIn : '',
     date: document.getElementById('t-date').value, time: document.getElementById('t-time').value || '12:00',
     status: statusVal, prot: document.getElementById('t-prot').value.trim(),
     link: document.getElementById('t-link').value.trim(), notes: document.getElementById('t-notes').value.trim(),
@@ -1067,10 +966,57 @@ function setAdminTab(tabName) {
   });
 }
 
+let editingAdminUserId = null;
+
+function resetAdminUserForm() {
+  editingAdminUserId = null;
+  const nameEl = document.getElementById('adm-name');
+  const pinEl = document.getElementById('adm-pin');
+  const roleEl = document.getElementById('adm-role');
+  const secEl = document.getElementById('adm-sec');
+  const titleEl = document.getElementById('adm-form-title');
+  const btnSave = document.getElementById('btn-adm-add-user');
+  const btnCancel = document.getElementById('btn-adm-cancel-edit');
+  if (nameEl) nameEl.value = '';
+  if (pinEl) pinEl.value = '1234';
+  if (roleEl) { roleEl.value = 'user'; roleEl.disabled = false; }
+  if (secEl) secEl.value = 'NATO';
+  syncAdminRoleAndSection();
+  if (titleEl) titleEl.textContent = '➕ Aggiungi Nuovo Utente';
+  if (btnSave) btnSave.textContent = '+ Crea Utente';
+  if (btnCancel) btnCancel.classList.add('hidden');
+}
+
+function startEditAdminUser(uid) {
+  const u = users.find(function(x) { return x.id === uid; });
+  if (!u) return;
+  editingAdminUserId = u.id;
+  const isSelf = currentUser && u.id === currentUser.id;
+  const nameEl = document.getElementById('adm-name');
+  const pinEl = document.getElementById('adm-pin');
+  const roleEl = document.getElementById('adm-role');
+  const secEl = document.getElementById('adm-sec');
+  const titleEl = document.getElementById('adm-form-title');
+  const btnSave = document.getElementById('btn-adm-add-user');
+  const btnCancel = document.getElementById('btn-adm-cancel-edit');
+  if (nameEl) nameEl.value = u.name || '';
+  if (pinEl) pinEl.value = u.pin || '';
+  if (roleEl) {
+    roleEl.value = (u.role === 'admin') ? 'admin' : 'user';
+    roleEl.disabled = Boolean(isSelf);
+  }
+  if (secEl) secEl.value = u.sec || 'NATO';
+  syncAdminRoleAndSection();
+  if (titleEl) titleEl.textContent = '✏️ Modifica Utente: ' + u.name;
+  if (btnSave) btnSave.textContent = 'Salva Modifiche';
+  if (btnCancel) btnCancel.classList.remove('hidden');
+  if (nameEl) nameEl.focus();
+}
+
 function openAdminModal() {
   if (!currentUser || currentUser.role !== 'admin') return;
   setAdminTab('users');
-  syncAdminRoleAndSection();
+  resetAdminUserForm();
   renderAdminUsers();
   renderAdminTrash();
   document.getElementById('modal-admin').classList.remove('hidden');
@@ -1082,7 +1028,7 @@ function renderAdminUsers() {
   document.getElementById('admin-users-tbody').innerHTML = users.map(function(u) {
     const isSelf = currentUser && u.id === currentUser.id;
     const safeUid = escapeHtml(u.id);
-    return '<tr><td><b>' + escapeHtml(u.name) + '</b>' + (isSelf ? ' <small style="color:var(--today-text);">(Tu)</small>' : '') + '</td><td><span class="sec-badge sec-' + escapeHtml(u.sec) + '">' + escapeHtml(u.sec) + '</span></td><td>' + (u.role === 'admin' ? '🛡️ Amministratore' : '👤 Utente (' + escapeHtml(u.sec) + ')') + '</td><td><code>' + escapeHtml(u.pin) + '</code></td><td style="white-space:nowrap;"><button type="button" class="std-btn" data-adm-action="reset-pin" data-uid="' + safeUid + '">🔑 PIN</button> ' + (!isSelf ? '<button type="button" class="std-btn btn-danger" data-adm-action="del-user" data-uid="' + safeUid + '">🗑</button>' : '') + '</td></tr>';
+    return '<tr><td><b>' + escapeHtml(u.name) + '</b>' + (isSelf ? ' <small style="color:var(--today-text);">(Tu)</small>' : '') + '</td><td><span class="sec-badge sec-' + escapeHtml(u.sec) + '">' + escapeHtml(u.sec) + '</span></td><td>' + (u.role === 'admin' ? '🛡️ Amministratore' : '👤 Utente (' + escapeHtml(u.sec) + ')') + '</td><td><code>' + escapeHtml(u.pin) + '</code></td><td style="white-space:nowrap;"><button type="button" class="std-btn" data-adm-action="edit-user" data-uid="' + safeUid + '">✏️ Modifica</button> <button type="button" class="std-btn" data-adm-action="reset-pin" data-uid="' + safeUid + '">🔑 PIN</button> ' + (!isSelf ? '<button type="button" class="std-btn btn-danger" data-adm-action="del-user" data-uid="' + safeUid + '">🗑</button>' : '') + '</td></tr>';
   }).join('');
 }
 
@@ -1093,6 +1039,37 @@ async function addAdminUser() {
   if (!name || !pin) { alert('Inserisci Nome e PIN.'); return; }
   if (role === 'admin') sec = 'TUTTE';
   else if (sec === 'TUTTE') { alert('Seleziona una delle 4 sezioni (NATO, UE, ONU, FOI).'); return; }
+
+  if (editingAdminUserId) {
+    const u = users.find(function(x) { return x.id === editingAdminUserId; });
+    if (!u) { resetAdminUserForm(); return; }
+    const isSelf = currentUser && u.id === currentUser.id;
+    if (isSelf && role !== 'admin') { alert('Non puoi rimuovere il ruolo di Amministratore dal tuo account.'); return; }
+    const prev = Object.assign({}, u);
+    u.name = name; u.sec = sec; u.role = role; u.pin = pin;
+    try {
+      await saveUsersToStorage();
+      if (isSelf) {
+        currentUser = u;
+        const av = document.getElementById('user-av-initials');
+        if (av) { av.textContent = u.name.trim().slice(0, 2).toUpperCase(); av.style.background = SEC_COLORS[u.sec] || '#eab308'; }
+        const pill = document.getElementById('current-user-pill');
+        if (pill) pill.title = u.name + ' (' + u.sec + ')';
+        const nameLbl = document.getElementById('user-name-lbl');
+        if (nameLbl) nameLbl.textContent = u.name + ' (' + u.sec + ')';
+      }
+      appendAuditLogInBackground('ADMIN', 'ADMIN', 'Utente: ' + name, 'Modificato utente (' + prev.name + ' → ' + name + ', ' + role + ' — ' + sec + ')');
+      showToast('✓ Utente ' + name + ' aggiornato');
+    } catch (err) {
+      Object.assign(u, prev);
+      alert('Errore salvataggio utente: ' + err.message);
+      return;
+    }
+    resetAdminUserForm();
+    renderAdminUsers();
+    return;
+  }
+
   const nextUser = { id: 'USR-' + Date.now(), name: name, sec: sec, role: role, pin: pin };
   users.push(nextUser);
   try {
@@ -1103,7 +1080,7 @@ async function addAdminUser() {
     alert('Errore salvataggio utenti: ' + err.message);
     return;
   }
-  document.getElementById('adm-name').value = '';
+  resetAdminUserForm();
   renderAdminUsers();
 }
 
@@ -1806,41 +1783,6 @@ function initApp() {
   }
 
   document.getElementById('btn-new-task').addEventListener('click', function() { openModal(null); });
-
-  const popTplList = document.getElementById('popover-template-list');
-  if (popTplList) {
-    popTplList.innerHTML = TASK_TEMPLATES.map(function(tpl) {
-      return '<div class="popover-item" data-tpl-id="' + escapeHtml(tpl.id) + '">' +
-        '<span>' + escapeHtml(tpl.label) + '</span>' +
-        '<span style="font-size:0.72rem; opacity:0.8;">(+' + tpl.daysDue + 'gg)</span>' +
-      '</div>';
-    }).join('');
-
-    popTplList.addEventListener('click', function(e) {
-      const item = e.target.closest('[data-tpl-id]');
-      if (!item) return;
-      const tplId = item.getAttribute('data-tpl-id');
-      const tpl = TASK_TEMPLATES.find(function(x) { return x.id === tplId; });
-      document.getElementById('popover-templates').classList.add('hidden');
-      if (tpl) openModal(null, tpl);
-    });
-  }
-
-  const btnNewFromTpl = document.getElementById('btn-new-from-tpl');
-  if (btnNewFromTpl) {
-    btnNewFromTpl.addEventListener('click', function(e) {
-      e.stopPropagation();
-      const pop = document.getElementById('popover-templates');
-      if (pop) pop.classList.toggle('hidden');
-    });
-  }
-
-  document.addEventListener('click', function(e) {
-    const popTpl = document.getElementById('popover-templates');
-    if (popTpl && !popTpl.classList.contains('hidden')) {
-      if (!e.target.closest('#tpl-dropdown-wrap')) popTpl.classList.add('hidden');
-    }
-  });
   document.getElementById('btn-sync-now').addEventListener('click', function() { syncAllFromStorage(false, true); });
 
   const btnQfMySec = document.getElementById('btn-qf-mysec');
@@ -1954,15 +1896,16 @@ function initApp() {
     else if (act === 'delete') { deleteTaskById(id); openDuplicatesModal(); }
   });
 
-  ['t-sec', 't-ins-date'].forEach(function(fid) {
-    document.getElementById(fid).addEventListener('change', function() { updateCodePreviewForNewTask(); updateModalDuplicateWarning(); });
+  document.getElementById('t-sec').addEventListener('change', function() {
+    updateCodePreviewForNewTask();
+    updateModalDuplicateWarning();
   });
   ['t-ato', 't-prot', 't-title'].forEach(function(fid) {
     document.getElementById(fid).addEventListener('input', updateModalDuplicateWarning);
   });
 
   document.getElementById('btn-open-admin').addEventListener('click', openAdminModal);
-  document.getElementById('btn-close-admin').addEventListener('click', function() { document.getElementById('modal-admin').classList.add('hidden'); });
+  document.getElementById('btn-close-admin').addEventListener('click', function() { resetAdminUserForm(); document.getElementById('modal-admin').classList.add('hidden'); });
   const adminTabsEl = document.getElementById('modal-admin-tabs');
   if (adminTabsEl) {
     adminTabsEl.addEventListener('click', function(e) {
@@ -1972,6 +1915,8 @@ function initApp() {
   }
   document.getElementById('adm-role').addEventListener('change', syncAdminRoleAndSection);
   document.getElementById('btn-adm-add-user').addEventListener('click', addAdminUser);
+  const btnAdmCancelEdit = document.getElementById('btn-adm-cancel-edit');
+  if (btnAdmCancelEdit) btnAdmCancelEdit.addEventListener('click', resetAdminUserForm);
   document.getElementById('btn-admin-import-csv').addEventListener('click', function() { document.getElementById('csv-file').click(); });
   document.getElementById('csv-file').addEventListener('change', handleAdminCsvImport);
   document.getElementById('btn-admin-import-excel').addEventListener('click', function() { document.getElementById('excel-file').click(); });
@@ -2051,7 +1996,9 @@ function initApp() {
     const btn = e.target.closest('[data-adm-action]'); if (!btn) return;
     const act = btn.getAttribute('data-adm-action'), uid = btn.getAttribute('data-uid');
     const u = users.find(function(x) { return x.id === uid; }); if (!u) return;
-    if (act === 'reset-pin') {
+    if (act === 'edit-user') {
+      startEditAdminUser(uid);
+    } else if (act === 'reset-pin') {
       const p = prompt('Nuovo PIN per ' + u.name + ':', u.pin);
       if (p && p.trim()) {
         const oldPin = u.pin;
