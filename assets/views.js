@@ -1493,20 +1493,13 @@ function buildBriefingHtml(secFilter, includeDone7d) {
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:20%;">Note Operative</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:9%;">Tipologia</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:8%;">Approv.</th>' +
-      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:18%;">Stato / Note PCN</th>' +
+      '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:18%;">Stato</th>' +
       '<th style="border:1px solid #cbd5e1; padding:6px 8px; width:15%;">Scadenza</th>' +
       '</tr></thead><tbody>';
 
     items.forEach(function(t, idx) {
       const rowBg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
       const secColor = SEC_COLORS[t.sec] || '#0284c7';
-      let pcnBadge = '';
-      if (t.pcnOut && !t.pcnIn) {
-        pcnBadge = '<div style="margin-top:3px; font-weight:700; color:#d97706; font-size:8.5pt;">📤 In PCN dal ' + escapeHtml(formatD(t.pcnOut)) + '</div>';
-      } else if (t.pcnOut && t.pcnIn) {
-        pcnBadge = '<div style="margin-top:3px; color:#16a34a; font-size:8.5pt;">📥 Rientrato PCN il ' + escapeHtml(formatD(t.pcnIn)) + '</div>';
-      }
-
       const dueStr = t.date ? (formatD(t.date) + (t.time ? (' ' + escapeHtml(t.time)) : '')) : '<span style="color:#94a3b8;">-</span>';
       const atoStr = t.ato ? (' <small style="color:#64748b;">(ATO: ' + escapeHtml(t.ato) + ')</small>') : '';
 
@@ -1516,7 +1509,7 @@ function buildBriefingHtml(secFilter, includeDone7d) {
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155; font-size:8.5pt;">' + (t.notes ? escapeHtml(t.notes).replace(/\r?\n/g, '<br>') : '<span style="color:#94a3b8;">-</span>') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.tipo || 'Altro') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(normalizeApprover(t.dest)) + '</td>' +
-        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.status || 'In lavorazione') + pcnBadge + '</td>' +
+        '<td style="border:1px solid #cbd5e1; padding:6px 8px; color:#334155;">' + escapeHtml(t.status || 'In lavorazione') + '</td>' +
         '<td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:600;">' + dueStr + '</td>' +
         '</tr>';
     });
