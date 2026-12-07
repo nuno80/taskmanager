@@ -1086,7 +1086,9 @@ function showLoginStep(infoHtml, isFirstRun) {
 
   const sel = document.getElementById('login-user-select');
   sel.innerHTML = users.map(function(u) {
-    const label = u.role === 'admin' ? (u.name + ' [AMMINISTRATORE]') : (u.name + ' — Sezione ' + u.sec);
+    const label = u.role === 'admin'
+      ? (u.name + ' [AMMINISTRATORE]')
+      : (u.role === 'supervisor' ? (u.name + ' [SUPERVISORE]') : (u.name + ' — Sezione ' + u.sec));
     return '<option value="' + escapeHtml(u.id) + '">' + escapeHtml(label) + '</option>';
   }).join('');
   document.getElementById('login-pin').value = '';
@@ -1128,15 +1130,19 @@ function performLogin() {
   render();
 }
 
+function hasAllSectionsAccess(u) {
+  const usr = arguments.length ? u : currentUser;
+  return Boolean(usr && (usr.role === 'admin' || usr.role === 'supervisor'));
+}
 function canViewTask(t) {
   if (!t || !t.isInternal) return true;
-  return Boolean(currentUser && currentUser.role !== 'admin' && currentUser.sec === t.sec);
+  return Boolean(currentUser && !hasAllSectionsAccess() && currentUser.sec === t.sec);
 }
 function canViewLog(l) {
   if (!l || !l.isInternal) return true;
-  return Boolean(currentUser && currentUser.role !== 'admin' && currentUser.sec === l.sec);
+  return Boolean(currentUser && !hasAllSectionsAccess() && currentUser.sec === l.sec);
 }
-function canEditSection(sec) { return currentUser && (currentUser.role === 'admin' || currentUser.sec === sec || sec === 'Ufficio'); }
+function canEditSection(sec) { return currentUser && (hasAllSectionsAccess() || currentUser.sec === sec || sec === 'Ufficio'); }
 function canEditTask(t) {
   if (!t) return true;
   if (t.isInternal) return canViewTask(t);

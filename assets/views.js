@@ -343,7 +343,7 @@ function updateSidebarCounters() {
 
   const btnMySec = document.getElementById('btn-qf-mysec');
   if (btnMySec) {
-    const isSecUser = currentUser && currentUser.role !== 'admin' && VALID_SECTIONS.includes(currentUser.sec);
+    const isSecUser = currentUser && !hasAllSectionsAccess() && VALID_SECTIONS.includes(currentUser.sec);
     btnMySec.classList.toggle('hidden', !isSecUser);
     if (isSecUser) {
       btnMySec.textContent = '👤 Mia Sez. (' + currentUser.sec + ')';
@@ -444,8 +444,7 @@ function getSectionAvatarInfo(sec) {
 function renderKanbanCard(t) {
   const ev = evaluateTask(t);
   const editable = canEditTask(t);
-  const isAdmin = currentUser && currentUser.role === 'admin';
-  const canDragHere = (kanbanGroup === 'sec') ? Boolean(isAdmin) : Boolean(editable);
+  const canDragHere = (kanbanGroup === 'sec') ? hasAllSectionsAccess() : Boolean(editable);
   const safeId = escapeHtml(t.id);
   const av = getSectionAvatarInfo(t.sec);
   const urgPill = (ev.code === 'EXP' || ev.code === '24H') ? '<span class="k-pill p-urg">' + (ev.code === 'EXP' ? 'SCADUTO' : '≤ 24h') + '</span>'

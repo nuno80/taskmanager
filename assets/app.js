@@ -341,9 +341,8 @@ function syncInternalCheckboxVisibility(editable) {
   const wrap = document.getElementById('t-internal-wrap');
   const chk = document.getElementById('t-internal');
   if (!wrap || !chk) return;
-  const isAdmin = currentUser && currentUser.role === 'admin';
   const secVal = document.getElementById('t-sec') ? document.getElementById('t-sec').value : '';
-  const allowed = !isAdmin && secVal && secVal !== 'Ufficio' && currentUser && currentUser.sec === secVal;
+  const allowed = !hasAllSectionsAccess() && secVal && secVal !== 'Ufficio' && currentUser && currentUser.sec === secVal;
   wrap.classList.toggle('hidden', !allowed);
   chk.disabled = !editable || !allowed;
 }
@@ -352,7 +351,7 @@ function openModal(id) {
   const t = id ? tasks.find(function(x) { return x.id === id; }) : null;
   if (t && !canViewTask(t)) return;
   const editable = t ? canEditTask(t) : true;
-  const isAdmin = currentUser && currentUser.role === 'admin';
+  const canAllSec = hasAllSectionsAccess();
   const curSecFilter = getActiveSectionFilter();
 
   setModalTab('details');
@@ -369,7 +368,7 @@ function openModal(id) {
   document.getElementById('t-id').value = t ? t.id : '';
   document.getElementById('t-code').value = t ? (t.code || '') : '';
   document.getElementById('t-ato').value = t ? (t.ato || '') : '';
-  document.getElementById('t-sec').value = t ? sanitizeSection(t.sec) : (isAdmin ? (curSecFilter || 'NATO') : sanitizeSection(currentUser.sec));
+  document.getElementById('t-sec').value = t ? sanitizeSection(t.sec) : (canAllSec ? (curSecFilter || 'NATO') : sanitizeSection(currentUser.sec));
   document.getElementById('t-tipo').value = t ? (t.tipo || 'Appunto') : 'Appunto';
   document.getElementById('t-title').value = t ? t.title : '';
   document.getElementById('t-prio').value = t ? (t.prio || 'Ordinario') : 'Ordinario';
@@ -399,7 +398,7 @@ function openModal(id) {
   }
 
   const secSelectEl = document.getElementById('t-sec');
-  if (secSelectEl && !isAdmin && currentUser) {
+  if (secSelectEl && !canAllSec && currentUser) {
     Array.from(secSelectEl.options).forEach(function(opt) {
       opt.disabled = (opt.value !== currentUser.sec && opt.value !== 'Ufficio');
     });
@@ -465,8 +464,8 @@ function createSchedaFromModalTask() {
   const orig = tasks.find(function(x) { return x.id === id; });
   if (!orig) return;
 
-  const isAdmin = currentUser && currentUser.role === 'admin';
-  const targetSec = isAdmin ? sanitizeSection(orig.sec) : sanitizeSection(currentUser ? currentUser.sec : 'NATO');
+  const canAllSec = hasAllSectionsAccess();
+  const targetSec = canAllSec ? sanitizeSection(orig.sec) : sanitizeSection(currentUser ? currentUser.sec : 'NATO');
 
   document.getElementById('t-id').value = '';
   document.getElementById('t-code').value = '';
@@ -479,7 +478,7 @@ function createSchedaFromModalTask() {
   if (schBtn) schBtn.classList.add('hidden');
 
   MODAL_FIELD_IDS.concat(['t-mid-done']).forEach(function(fid) {
-    document.getElementById(fid).disabled = (fid === 't-sec' && !isAdmin);
+    document.getElementById(fid).disabled = (fid === 't-sec' && !canAllSec);
   });
 
   document.getElementById('t-sec').value = targetSec;
@@ -494,7 +493,7 @@ function createSchedaFromModalTask() {
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
   const intChkSch = document.getElementById('t-internal');
-  if (intChkSch) intChkSch.checked = !isAdmin && Boolean(orig.isInternal);
+  if (intChkSch) intChkSch.checked = !canAllSec && Boolean(orig.isInternal);
   syncInternalCheckboxVisibility(true);
   document.getElementById('t-status').value = 'In lavorazione';
   document.getElementById('t-link').value = '';
@@ -516,8 +515,8 @@ function duplicateCurrentModalTask() {
   const orig = tasks.find(function(x) { return x.id === id; });
   if (!orig) return;
 
-  const isAdmin = currentUser && currentUser.role === 'admin';
-  const targetSec = isAdmin ? sanitizeSection(orig.sec) : sanitizeSection(currentUser ? currentUser.sec : 'NATO');
+  const canAllSec = hasAllSectionsAccess();
+  const targetSec = canAllSec ? sanitizeSection(orig.sec) : sanitizeSection(currentUser ? currentUser.sec : 'NATO');
 
   document.getElementById('t-id').value = '';
   document.getElementById('t-code').value = '';
@@ -528,7 +527,7 @@ function duplicateCurrentModalTask() {
   document.getElementById('btn-duplicate-in-modal').classList.add('hidden');
 
   MODAL_FIELD_IDS.concat(['t-mid-done']).forEach(function(fid) {
-    document.getElementById(fid).disabled = (fid === 't-sec' && !isAdmin);
+    document.getElementById(fid).disabled = (fid === 't-sec' && !canAllSec);
   });
 
   document.getElementById('t-sec').value = targetSec;
@@ -546,7 +545,7 @@ function duplicateCurrentModalTask() {
   document.getElementById('t-time').value = '12:00';
   document.getElementById('t-mid-done').checked = false;
   const intChkSch = document.getElementById('t-internal');
-  if (intChkSch) intChkSch.checked = !isAdmin && Boolean(orig.isInternal);
+  if (intChkSch) intChkSch.checked = !canAllSec && Boolean(orig.isInternal);
   syncInternalCheckboxVisibility(true);
   document.getElementById('t-status').value = 'In lavorazione';
 
@@ -700,7 +699,7 @@ async function saveTask() {
     checklist: checklistClean,
     secChecks: (sec === 'Ufficio') ? Object.assign({ NATO: false, UE: false, ONU: false, FOI: false }, (oldTask && oldTask.secChecks) ? oldTask.secChecks : {}) : undefined,
     midDone: document.getElementById('t-mid-done').checked,
-    isInternal: Boolean(currentUser && currentUser.role !== 'admin' && sec !== 'Ufficio' && currentUser.sec === sec && document.getElementById('t-internal') && document.getElementById('t-internal').checked),
+    isInternal: Boolean(currentUser && !hasAllSectionsAccess() && sec !== 'Ufficio' && currentUser.sec === sec && document.getElementById('t-internal') && document.getElementById('t-internal').checked),
     completedAt: computeCompletedAt(oldTask, statusVal, nowISO),
     createdBy: oldTask ? (oldTask.createdBy || userLabel) : userLabel,
     createdAt: oldTask ? (oldTask.createdAt || nowISO) : nowISO,
@@ -977,7 +976,7 @@ function syncAdminRoleAndSection() {
   const roleEl = document.getElementById('adm-role');
   const secEl = document.getElementById('adm-sec');
   if (!roleEl || !secEl) return;
-  if (roleEl.value === 'admin') {
+  if (roleEl.value === 'admin' || roleEl.value === 'supervisor') {
     secEl.value = 'TUTTE';
     secEl.disabled = true;
   } else {
@@ -1032,7 +1031,7 @@ function startEditAdminUser(uid) {
   if (nameEl) nameEl.value = u.name || '';
   if (pinEl) pinEl.value = u.pin || '';
   if (roleEl) {
-    roleEl.value = (u.role === 'admin') ? 'admin' : 'user';
+    roleEl.value = (u.role === 'admin' || u.role === 'supervisor') ? u.role : 'user';
     roleEl.disabled = Boolean(isSelf);
   }
   if (secEl) secEl.value = u.sec || 'NATO';
@@ -1058,7 +1057,10 @@ function renderAdminUsers() {
   document.getElementById('admin-users-tbody').innerHTML = users.map(function(u) {
     const isSelf = currentUser && u.id === currentUser.id;
     const safeUid = escapeHtml(u.id);
-    return '<tr><td><b>' + escapeHtml(u.name) + '</b>' + (isSelf ? ' <small style="color:var(--today-text);">(Tu)</small>' : '') + '</td><td><span class="sec-badge sec-' + escapeHtml(u.sec) + '">' + escapeHtml(u.sec) + '</span></td><td>' + (u.role === 'admin' ? '🛡️ Amministratore' : '👤 Utente (' + escapeHtml(u.sec) + ')') + '</td><td><code>' + escapeHtml(u.pin) + '</code></td><td style="white-space:nowrap;"><button type="button" class="std-btn" data-adm-action="edit-user" data-uid="' + safeUid + '">✏️ Modifica</button> <button type="button" class="std-btn" data-adm-action="reset-pin" data-uid="' + safeUid + '">🔑 PIN</button> ' + (!isSelf ? '<button type="button" class="std-btn btn-danger" data-adm-action="del-user" data-uid="' + safeUid + '">🗑</button>' : '') + '</td></tr>';
+    const roleLabel = u.role === 'admin'
+      ? '🛡️ Amministratore'
+      : (u.role === 'supervisor' ? '⭐ Supervisore (Tutte)' : ('👤 Utente (' + escapeHtml(u.sec) + ')'));
+    return '<tr><td><b>' + escapeHtml(u.name) + '</b>' + (isSelf ? ' <small style="color:var(--today-text);">(Tu)</small>' : '') + '</td><td><span class="sec-badge sec-' + escapeHtml(u.sec) + '">' + escapeHtml(u.sec) + '</span></td><td>' + roleLabel + '</td><td><code>' + escapeHtml(u.pin) + '</code></td><td style="white-space:nowrap;"><button type="button" class="std-btn" data-adm-action="edit-user" data-uid="' + safeUid + '">✏️ Modifica</button> <button type="button" class="std-btn" data-adm-action="reset-pin" data-uid="' + safeUid + '">🔑 PIN</button> ' + (!isSelf ? '<button type="button" class="std-btn btn-danger" data-adm-action="del-user" data-uid="' + safeUid + '">🗑</button>' : '') + '</td></tr>';
   }).join('');
 }
 
@@ -1067,7 +1069,7 @@ async function addAdminUser() {
   let sec = document.getElementById('adm-sec').value;
   const pin = document.getElementById('adm-pin').value.trim();
   if (!name || !pin) { alert('Inserisci Nome e PIN.'); return; }
-  if (role === 'admin') sec = 'TUTTE';
+  if (role === 'admin' || role === 'supervisor') sec = 'TUTTE';
   else if (sec === 'TUTTE') { alert('Seleziona una delle 4 sezioni (NATO, UE, ONU, FOI).'); return; }
 
   if (editingAdminUserId) {
@@ -2276,7 +2278,7 @@ function initApp() {
   boardEl.addEventListener('dragover', function(e) {
     if (!draggedTaskId) return;
     const col = e.target.closest('.k-col[data-k-drop-status]') ||
-                ((currentUser && currentUser.role === 'admin') ? e.target.closest('.k-col[data-k-drop-sec]') : null);
+                (hasAllSectionsAccess() ? e.target.closest('.k-col[data-k-drop-sec]') : null);
     if (!col) return;
     e.preventDefault();
     boardEl.querySelectorAll('.k-col.drag-over').forEach(function(x) { if (x !== col) x.classList.remove('drag-over'); });
@@ -2324,7 +2326,7 @@ function initApp() {
       return;
     }
 
-    if (newSec && currentUser && currentUser.role === 'admin') {
+    if (newSec && hasAllSectionsAccess()) {
       const safeSec = sanitizeSection(newSec);
       if (t.sec === safeSec) return;
       if (!confirm('Spostare la pratica ' + (t.code || '') + ' dalla sezione ' + t.sec + ' alla sezione ' + safeSec + '?')) return;
